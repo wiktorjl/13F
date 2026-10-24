@@ -29,7 +29,7 @@
         <a href="/movers?horizon=4" data-horizon="4">4Q</a>
       </nav>
     </div>
-    <div id="dashTable" class="dash-table" role="table" aria-label="Stocks">
+    <div id="dashTable" class="dash-table" role="table" aria-label="Top Holdings" aria-busy="true">
       <div id="dashHead" class="dash-head" role="row">
         <span class="dash-sort-caption" aria-hidden="true">Sort</span>
         <span class="dash-cell dash-ticker" role="columnheader" data-sort="ticker" aria-sort="none"><a href="/?sort=ticker&amp;direction=asc" class="dash-sort">Ticker</a></span>
@@ -43,7 +43,7 @@
       </div>
       <div id="dashRows" class="dash-rows" role="rowgroup"></div>
     </div>
-    <p id="dashStatus" class="dash-status" aria-live="polite" hidden></p>
+    <p id="dashStatus" class="dash-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
     <nav id="dashPager" class="dash-pager" aria-label="Pages" hidden>
       <a id="dashPrev" href="#" rel="prev">Previous</a><a id="dashNext" href="#" rel="next">Next</a>
     </nav>

@@ -693,10 +693,162 @@ class UIWalkthrough:
         self.dashboard_viewport_check("desktop", 1440, 1000, False, view="movers",
                                       expected={"view": "movers", "horizon": "2", "side": "losers"})
 
+    def dashboard_request_race(self) -> None:
+        """A deliberately late sort response must not replace the newer sort, and loading stays accessible."""
+        cdp = self.cdp
+        mark = len(cdp.responses)
+        cdp.click('#dashNav a[data-view="holdings"]')
+        cdp.wait_for_api("/api/dashboard", mark, {"view": "holdings", "page": "1"})
+        self.dashboard_ready("holdings")
+
+        # Hold the first sort before it reaches the network, then let a newer sort finish first. The delayed
+        # response is still a real server response; this only controls its ordering deterministically.
+        cdp.evaluate("""(() => {
+          const original = window.fetch.bind(window);
+          const race = {started: false, settled: false, release: null, restore: () => { window.fetch = original; }};
+          window.__dashboardRace = race;
+          window.fetch = (input, init) => {
+            const raw = typeof input === 'string' ? input : input.url;
+            const url = new URL(raw, location.href);
+            if (!race.started && url.pathname.endsWith('/api/dashboard')
+                && url.searchParams.get('sort') === 'ticker') {
+              race.started = true;
+              return new Promise((resolve, reject) => {
+                race.release = () => original(input, init).then(response => {
+                  resolve(response);
+                  setTimeout(() => { race.settled = true; }, 100);
+                }, reject);
+              });
+            }
+            return original(input, init);
+          };
+          return true;
+        })()""")
+        delayed_mark = len(cdp.responses)
+        cdp.click('#dashHead [data-sort="ticker"] a')
+        cdp.wait_for("delayed dashboard request and accessible loading state", """Boolean(
+          window.__dashboardRace?.started
+          && document.querySelector('#dashTable')?.getAttribute('aria-busy') === 'true'
+          && document.querySelector('#dashStatus')?.hidden === false
+          && document.querySelector('#dashStatus')?.textContent.trim() === 'Loading…'
+          && document.querySelector('#dashStatus')?.getAttribute('role') === 'status'
+          && document.querySelector('#dashStatus')?.getAttribute('aria-live') === 'polite'
+          && document.querySelector('#dashStatus')?.getAttribute('aria-atomic') === 'true')""")
+
+        mark = len(cdp.responses)
+        cdp.click('#dashHead [data-sort="name"] a')
+        cdp.wait_for_api("/api/dashboard", mark,
+                         {"view": "holdings", "sort": "name", "direction": "asc", "page": "1"})
+        self.dashboard_ready("holdings")
+        cdp.wait_for("newer name sort rendered", """location.search === '?sort=name&direction=asc'
+          && document.querySelector('#dashHead [data-sort="name"]')?.getAttribute('aria-sort') === 'ascending'
+          && document.querySelector('#dashTable')?.getAttribute('aria-busy') === 'false'""")
+
+        cdp.evaluate("window.__dashboardRace.release(); true")
+        cdp.wait_for_api("/api/dashboard", delayed_mark,
+                         {"view": "holdings", "sort": "ticker", "direction": "asc", "page": "1"})
+        cdp.wait_for("late dashboard response ignored", """window.__dashboardRace?.settled
+          && location.search === '?sort=name&direction=asc'
+          && document.querySelector('#dashHead [data-sort="name"]')?.getAttribute('aria-sort') === 'ascending'
+          && document.querySelector('#dashStatus')?.hidden === true
+          && document.querySelector('#dashTable')?.getAttribute('aria-busy') === 'false'""")
+        cdp.evaluate("window.__dashboardRace.restore(); true")
+
+    def dashboard_accessibility(self) -> None:
+        """Small text clears AA contrast, keyboard focus is visible, and the UI introduces no motion."""
+        cdp = self.cdp
+        result = cdp.evaluate("""(() => {
+          const root = getComputedStyle(document.documentElement);
+          const parse = value => {
+            const hex = value.trim().replace('#', '');
+            return [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
+          };
+          const luminance = value => {
+            const [r, g, b] = parse(value).map(channel => channel <= 0.04045
+              ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const background = luminance(root.getPropertyValue('--bg'));
+          const contrast = name => {
+            const foreground = luminance(root.getPropertyValue(name));
+            return (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
+          };
+          const moving = [...document.querySelectorAll('body *')].filter(element => {
+            const style = getComputedStyle(element);
+            const seconds = value => value.split(',').some(part => parseFloat(part) > 0);
+            return (style.animationName !== 'none' && seconds(style.animationDuration))
+              || seconds(style.transitionDuration);
+          });
+          return {
+            contrast: ['--accent', '--positive', '--negative'].map(name => [name, contrast(name)]),
+            moving: moving.length,
+            tableLabel: document.querySelector('#dashTable')?.getAttribute('aria-label'),
+          };
+        })()""")
+        failures = [f"{name}={ratio:.2f}" for name, ratio in result["contrast"] if ratio < 4.5]
+        if failures or result["moving"] or result["tableLabel"] != "Top Holdings":
+            raise WalkthroughFailure(f"Dashboard accessibility checks failed: {result}")
+
+        # Move focus by keyboard so :focus-visible, rather than the ordinary :focus state, is what Chromium tests.
+        cdp.evaluate("document.activeElement?.blur(); true")
+        cdp.command("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab",
+                                                "windowsVirtualKeyCode": 9})
+        cdp.command("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab", "code": "Tab",
+                                                "windowsVirtualKeyCode": 9})
+        cdp.wait_for("visible keyboard focus ring", """(() => {
+          const active = document.activeElement;
+          const style = active && getComputedStyle(active);
+          return Boolean(active?.matches(':focus-visible') && style.outlineStyle !== 'none'
+            && parseFloat(style.outlineWidth) >= 2);
+        })()""")
+
+    def dashboard_error_recovery(self) -> None:
+        """A failed request clears aria-busy, exposes an actionable status, and succeeds on retry."""
+        cdp = self.cdp
+        cdp.evaluate("""(() => {
+          const original = window.fetch.bind(window);
+          window.fetch = (input, init) => {
+            const raw = typeof input === 'string' ? input : input.url;
+            if (new URL(raw, location.href).pathname.endsWith('/api/dashboard')) {
+              window.fetch = original;
+              return Promise.reject(new TypeError('synthetic walkthrough failure'));
+            }
+            return original(input, init);
+          };
+          return true;
+        })()""")
+        cdp.click('#dashHead [data-sort="ticker"] a')
+        cdp.wait_for("accessible dashboard error", """Boolean(
+          document.querySelector('#dashStatus.error:not([hidden]) .dash-retry')
+          && document.querySelector('#dashStatus')?.getAttribute('role') === 'status'
+          && document.querySelector('#dashTable')?.getAttribute('aria-busy') === 'false')""")
+        mark = len(cdp.responses)
+        cdp.click('#dashStatus .dash-retry')
+        cdp.wait_for_api("/api/dashboard", mark,
+                         {"view": "holdings", "sort": "ticker", "direction": "asc", "page": "1"})
+        self.dashboard_ready("holdings")
+
     def dashboard_about(self) -> None:
         """The About tab: static copy replaces the table at /about, /api/meta fills the three numbers, and
-        Top Holdings brings the table back."""
+        an in-flight request is shared across rapid visits before Top Holdings brings the table back."""
         cdp = self.cdp
+        cdp.evaluate("""(() => {
+          const original = window.fetch.bind(window);
+          const meta = {count: 0, releases: [], restore: () => { window.fetch = original; }};
+          window.__metaFetch = meta;
+          window.fetch = (input, init) => {
+            const raw = typeof input === 'string' ? input : input.url;
+            if (new URL(raw, location.href).pathname.endsWith('/api/meta')) {
+              meta.count += 1;
+              return new Promise((resolve, reject) => {
+                meta.releases.push(() => original(input, init).then(resolve, reject));
+              });
+            }
+            return original(input, init);
+          };
+          return true;
+        })()""")
+        mark = len(cdp.responses)
         cdp.click('#dashNav a[data-view="about"]')
         cdp.wait_for("about section shown", """(() => {
           const hidden = id => document.getElementById(id)?.hidden === true;
@@ -706,10 +858,30 @@ class UIWalkthrough:
         cdp.wait_for("about nav active", "Boolean(document.querySelector('#dashNav a.active[data-view=\"about\"][aria-current=\"page\"]')) && document.title === '13F Dashboard — About'")
         cdp.wait_for("about URL", "location.pathname === '/about' && !location.search")
         cdp.wait_for("about heading and copy", "document.querySelector('#dashAbout h2')?.textContent.trim() === 'About' && /Nothing here is investment advice\\./.test(document.querySelector('#dashAbout')?.textContent || '')")
+        cdp.wait_for("delayed meta request", "window.__metaFetch?.count === 1")
+
+        # Leave and re-enter before resolving /api/meta. loadAbout() must reuse the in-flight promise.
+        cdp.click('#dashNav a[data-view="holdings"]')
+        cdp.click('#dashNav a[data-view="about"]')
+        cdp.wait_for("rapid return to About", "location.pathname === '/about' && document.querySelector('#dashAbout')?.hidden === false")
+        meta_count = cdp.evaluate("window.__metaFetch.count")
+        if meta_count != 1:
+            raise WalkthroughFailure(f"Rapid About visits started {meta_count} /api/meta requests instead of one")
+        releases = cdp.evaluate("""(() => {
+          const releases = window.__metaFetch.releases.splice(0);
+          window.__metaFetch.restore();
+          releases.forEach(release => release());
+          return releases.length;
+        })()""")
+        if releases != 1:
+            raise WalkthroughFailure(f"Expected one delayed /api/meta request, found {releases}")
+        cdp.wait_for_api("/api/meta", mark)
+
         # The three numbers come from /api/meta; "—" is the placeholder before it arrives.
         cdp.wait_for("about quarter count", "/^[0-9]+$/.test(document.querySelector('#aboutQuarters')?.textContent.trim() || '')")
         cdp.wait_for("about period span", "/^[0-9]{1,2} [A-Z][a-z]{2} [0-9]{4} to [0-9]{1,2} [A-Z][a-z]{2} [0-9]{4}$/.test(document.querySelector('#aboutSpan')?.textContent.trim() || '')")
         cdp.wait_for("about manager count", "/^(about )?[0-9]{1,3}(,[0-9]{3})*$/.test(document.querySelector('#aboutManagers')?.textContent.trim() || '')")
+        cdp.wait_for("about build fingerprint", "/^[0-9a-f]{12}$/.test(document.querySelector('#aboutBuild')?.textContent.trim() || '')")
         quarters = int(cdp.evaluate("document.querySelector('#aboutQuarters').textContent.trim()"))
         if quarters < 1:
             raise WalkthroughFailure(f"About tab reports {quarters} quarters")
@@ -743,6 +915,9 @@ class UIWalkthrough:
         self.set_viewport(1440, 1000, False)
 
         self.step("Browse the dashboard views", self.dashboard_views)
+        self.step("Ignore a stale dashboard response", self.dashboard_request_race)
+        self.step("Check dashboard accessibility", self.dashboard_accessibility)
+        self.step("Recover from a dashboard request error", self.dashboard_error_recovery)
         self.step("Open the About tab and return", self.dashboard_about)
         self.step("Check the dashboard mobile viewport",
                   lambda: self.dashboard_viewport_check("mobile", 375, 812, True, view="holdings",

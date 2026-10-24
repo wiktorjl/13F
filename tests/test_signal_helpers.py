@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -135,6 +136,71 @@ class SignalHelperTests(unittest.TestCase):
             self.assertEqual(
                 signals.trusted_ticker_map(path), {"AAA": "EXACT", "CCC": "MANUAL"}
             )
+
+    def test_price_cache_reuse_and_mark_count_ignore_stale_symbols(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "prices.sqlite"
+            with closing(sqlite3.connect(path)) as con:
+                con.executescript(signals.PRICE_SCHEMA)
+                con.execute("INSERT INTO metadata VALUES ('schema_version','1')")
+                con.executemany(
+                    "INSERT INTO bars VALUES (?,?,?)",
+                    (
+                        ("aapl", "2026-08-26", 100.0),
+                        ("MSFT", "2026-08-26", 200.0),
+                        ("STALE", "2026-08-26", 300.0),
+                    ),
+                )
+                con.commit()
+            self.assertTrue(signals.reusable_price_cache(path))
+
+            with closing(sqlite3.connect(path)) as con:
+                signals.set_requested_symbols(con, {"AAPL", "MSFT", "MISSING"})
+                self.assertEqual(signals.requested_mark_count(con, "2026-08-26"), 2)
+
+            prices = signals.PriceBook(path, {"AAPL"})
+            self.assertEqual(prices.exact("AAPL", "2026-08-26"), 100.0)
+            self.assertEqual(prices.exact(" aapl ", "2026-08-26"), 100.0)
+            self.assertIsNone(prices.exact("MSFT", "2026-08-26"))
+
+            invalid = Path(directory) / "invalid.sqlite"
+            with closing(sqlite3.connect(invalid)) as con:
+                con.execute("CREATE TABLE unrelated(value TEXT)")
+            self.assertFalse(signals.reusable_price_cache(invalid))
+
+    def test_signal_output_paths_reject_hard_link_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "main.sqlite"
+            database.write_bytes(b"placeholder")
+            alias = root / "prices.sqlite"
+            os.link(database, alias)
+            with self.assertRaisesRegex(ValueError, "different paths"):
+                signals.validate_distinct_paths(
+                    {
+                        "--database": database,
+                        "--price-cache": alias,
+                        "--output": root / "signals.sqlite",
+                    }
+                )
+            price_cache = root / "prices.sqlite"
+            with self.assertRaisesRegex(ValueError, "different paths"):
+                signals.validate_distinct_paths(
+                    {
+                        "--database": database,
+                        "--price-cache": price_cache,
+                        "--output": root / "prices.sqlite.lock",
+                        "--price-cache lock": price_cache.with_suffix(".sqlite.lock"),
+                    }
+                )
+
+    def test_signal_lock_fails_fast_when_already_held(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "signals.sqlite.lock"
+            with mock.patch.object(signals.fcntl, "flock", side_effect=BlockingIOError):
+                with self.assertRaisesRegex(SystemExit, "Another refresh holds the lock"):
+                    with signals.exclusive_lock(path):
+                        self.fail("a contended lock must not enter the critical section")
 
 
 if __name__ == "__main__":

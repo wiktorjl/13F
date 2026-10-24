@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import sqlite3
 import tempfile
@@ -110,8 +111,19 @@ class HTTPIntegrationTests(unittest.TestCase):
         cls._price_cache_patch.stop()
         cls._temporary.cleanup()
 
-    def request(self, path: str, method: str = "GET") -> tuple[int, dict[str, str], bytes]:
-        return http_request(self.address, path, method)
+    def request(self, path: str, method: str = "GET", headers: dict[str, str] | None = None
+                ) -> tuple[int, dict[str, str], bytes]:
+        if headers is None:
+            return http_request(self.address, path, method)
+        connection = http.client.HTTPConnection(*self.address, timeout=10)
+        try:
+            connection.request(method, path, headers=headers)
+            response = connection.getresponse()
+            body = response.read()
+            response_headers = {key.lower(): value for key, value in response.getheaders()}
+            return response.status, response_headers, body
+        finally:
+            connection.close()
 
     def request_json(self, path: str, expected_status: int = 200) -> tuple[object, dict[str, str]]:
         status, headers, body = self.request(path)
@@ -238,6 +250,47 @@ class HTTPIntegrationTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path)[0], 404)
 
+    def test_only_current_fingerprinted_assets_are_immutable_and_revalidate_with_etags(self) -> None:
+        for name in ("dashboard.js", "dashboard.css"):
+            with self.subTest(asset=name):
+                version = server.asset_version(name)
+                current = f"/{name}?v={version}"
+                status, headers, body = self.request(current)
+                self.assertEqual(status, 200)
+                self.assertEqual(body, (server.ROOT / name).read_bytes())
+                self.assertEqual(headers.get("cache-control"), server.IMMUTABLE_ASSET_CACHE_CONTROL)
+                self.assertRegex(headers.get("etag", ""), r'^"[0-9a-f]{64}"$')
+                self.assertTrue(headers.get("last-modified"))
+
+                status, head_headers, head_body = self.request(current, "HEAD")
+                self.assertEqual((status, head_body), (200, b""))
+                self.assertEqual(head_headers.get("cache-control"), server.IMMUTABLE_ASSET_CACHE_CONTROL)
+                self.assertEqual(head_headers.get("etag"), headers["etag"])
+
+                for path in (f"/{name}", f"/{name}?v=stale",
+                             f"/{name}?v={version}&extra=1", f"/{name}?extra=1&v={version}"):
+                    with self.subTest(path=path):
+                        self.assertEqual(self.request(path)[1].get("cache-control"), "no-cache")
+
+                for path, expected_cache in ((current, server.IMMUTABLE_ASSET_CACHE_CONTROL),
+                                             (f"/{name}", "no-cache")):
+                    with self.subTest(conditional=path):
+                        status, conditional_headers, conditional_body = self.request(
+                            path, headers={"If-None-Match": headers["etag"]})
+                        self.assertEqual((status, conditional_body), (304, b""))
+                        self.assertEqual(conditional_headers.get("etag"), headers["etag"])
+                        self.assertEqual(conditional_headers.get("cache-control"), expected_cache)
+
+                status, _, body = self.request(
+                    current, headers={"If-Modified-Since": headers["last-modified"]})
+                self.assertEqual((status, body), (304, b""))
+                # If-None-Match takes precedence over the older date validator.
+                status, _, body = self.request(current, headers={
+                    "If-None-Match": '"different"', "If-Modified-Since": headers["last-modified"],
+                })
+                self.assertEqual(status, 200)
+                self.assertTrue(body)
+
     def test_security_headers_cover_success_and_error_responses(self) -> None:
         paths = (("/", 200), ("/api/meta", 200), ("/api/not-real", 404), ("/server.py", 404),
                  ("/about", 200), ("/movers", 200), ("/dashboard", 200), ("/dashboard.js", 200),
@@ -273,6 +326,10 @@ class HTTPIntegrationTests(unittest.TestCase):
         status, _, body = self.request("/api/meta?" + "x" * server.MAX_QUERY_LENGTH)
         self.assertEqual(status, 414)
         self.assertIn("too long", json.loads(body)["error"].lower())
+        status, headers, body = self.request(
+            "/api/meta?" + "x" * server.MAX_QUERY_LENGTH, "HEAD")
+        self.assertEqual((status, body), (414, b""))
+        self.assertGreater(int(headers["content-length"]), 0)
         query = "&".join(f"x{index}=1" for index in range(65))
         payload, _ = self.request_json("/api/meta?" + query, expected_status=400)
         self.assertIn("field", payload["error"].lower())
@@ -308,6 +365,7 @@ class HTTPIntegrationTests(unittest.TestCase):
         paths = (
             "/api/meta?x=1", "/api/meta?period=31-DEC-2025", "/api/dashboard?x=1",
             "/api/dashboard?view=holdings&period=31-DEC-2025", "/api/dashboard?view=holdings&q=AAPL",
+            "/api/meta?x", "/api/meta?x=", "/api/dashboard?x", "/api/dashboard?x=",
         )
         for path in paths:
             with self.subTest(path=path):
@@ -526,6 +584,9 @@ class HTTPIntegrationTests(unittest.TestCase):
             "/api/dashboard?unmapped=all",
             "/api/dashboard?unmapped=Include",
             "/api/dashboard?view=movers&unmapped=1",
+            "/api/dashboard?view=",
+            "/api/dashboard?sort=",
+            "/api/dashboard?page=",
         )
         for path in cases:
             with self.subTest(path=path):
@@ -627,6 +688,26 @@ class DashboardFixtureVariantTests(unittest.TestCase):
             meta = json.loads(body)
             self.assertEqual((meta["period_count"], meta["latest_period"], len(meta["periods"])),
                              (1, "31-DEC-2025", 1))
+
+    def test_missing_periods_are_reported_as_server_state_errors(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="13f-empty-periods-") as directory:
+            root = Path(directory)
+            database = create_fixture_database(root / "fixture.sqlite")
+            with closing(sqlite3.connect(database)) as con:
+                con.execute("DELETE FROM periods")
+                con.commit()
+            with (
+                mock.patch.object(server, "PRICE_CACHE", root / "missing-prices.sqlite"),
+                running_server(database) as address,
+            ):
+                for path in ("/api/meta", "/api/dashboard"):
+                    with self.subTest(path=path):
+                        status, headers, body = http_request(address, path)
+                        self.assertEqual(status, 500)
+                        self.assertEqual(headers.get("content-type"), "application/json; charset=utf-8")
+                        self.assertEqual(json.loads(body), {
+                            "error": "The database request could not be completed",
+                        })
 
     def test_blank_ticker_and_unmapped_ticker_fall_back_to_issuer(self) -> None:
         # Section 5: name falls back to the SEC issuer and sector to '' when the screener has no
@@ -941,6 +1022,16 @@ class BasePathTests(unittest.TestCase):
         self.assertEqual(script, (server.ROOT / "dashboard.js").read_bytes())
         _, _, stylesheet = self.request("/13f/dashboard.css")
         self.assertEqual(stylesheet, (server.ROOT / "dashboard.css").read_bytes())
+
+    def test_prefixed_fingerprinted_assets_are_immutable(self) -> None:
+        for name in ("dashboard.js", "dashboard.css"):
+            version = server.asset_version(name)
+            for path in (f"/13f/{name}?v={version}", f"/{name}?v={version}"):
+                with self.subTest(path=path):
+                    status, headers, body = self.request(path)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(body, (server.ROOT / name).read_bytes())
+                    self.assertEqual(headers.get("cache-control"), server.IMMUTABLE_ASSET_CACHE_CONTROL)
 
     def test_api_under_the_prefix(self) -> None:
         for path in ("/13f/api/meta", "/api/meta", "/13f/api/dashboard?view=movers",

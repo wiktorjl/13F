@@ -28,7 +28,7 @@ TICKER_MAP = ROOT / "data" / "cusip_tickers.json"
 MARKET_CAPS = ROOT / "data" / "market_caps.json"
 STARRED_FUNDS = ROOT / "data" / "starred_funds.json"
 SECTORS = ROOT / "data" / "sectors.json"
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 
 SCHEMA = """
 PRAGMA journal_mode=OFF;
@@ -171,6 +171,16 @@ DASHBOARD_NEW_HOLDER_SQL = f"""WITH comparable AS ({DASHBOARD_COMPARABLE_SQL}),
       AND v.security_id=cur.security_id AND v.position_type=0)
   GROUP BY cur.security_id"""
 
+POSITION_UPSERT_SQL = """INSERT INTO positions
+  (manager_id,period_id,security_id,position_type,shares_type,value,shares)
+  VALUES (?,?,?,?,?,?,?)
+  ON CONFLICT(manager_id,period_id,security_id,position_type,shares_type) DO UPDATE SET
+    value=positions.value+excluded.value,
+    shares=CASE
+      WHEN positions.shares IS NULL OR excluded.shares IS NULL THEN NULL
+      ELSE positions.shares+excluded.shares
+    END"""
+
 
 def date_iso(value: str) -> str:
     return datetime.strptime(value, "%d-%b-%Y").strftime("%Y-%m-%d")
@@ -225,8 +235,17 @@ def load_ticker_map_snapshot(path: Path = TICKER_MAP) -> tuple[dict[str, str], s
         raw = path.read_bytes()
         payload = json.loads(raw)
         values = payload.get("tickers", payload)
-        tickers = {str(cusip).strip().upper(): str(ticker).strip().upper()
-                   for cusip, ticker in values.items() if ticker}
+        if not isinstance(values, dict):
+            raise ValueError("tickers must be an object")
+        tickers: dict[str, str] = {}
+        for cusip, ticker in values.items():
+            normalized_cusip = str(cusip or "").strip().upper()
+            normalized_ticker = str(ticker or "").strip().upper()
+            if (len(normalized_ticker) > 32
+                    or any(ord(char) < 32 for char in normalized_ticker)):
+                raise ValueError(f"invalid ticker for {normalized_cusip!r}")
+            if normalized_cusip and normalized_ticker:
+                tickers[normalized_cusip] = normalized_ticker
         return tickers, hashlib.sha256(raw).hexdigest()
     except (OSError, ValueError, AttributeError) as exc:
         raise ValueError(f"Invalid ticker map: {path}") from exc
@@ -423,6 +442,9 @@ def effective_chain(events: list[dict]) -> tuple[list[dict], dict, str]:
     for event in sorted(holdings, key=event_order):
         if event["part_type"] in ("BASE", "RESTATEMENT"):
             parts = [event]
+            # A full filing resets both the effective part list and any
+            # uncertainty introduced by an earlier orphan/unknown amendment.
+            inferred = False
         elif event["part_type"] == "NEW HOLDINGS":
             if not parts:
                 inferred = True
@@ -604,7 +626,25 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
           WHERE q.id IS NULL OR sec.id IS NULL""", 0),
         "orphan period stats": ("""SELECT count(*) FROM period_stats s
           LEFT JOIN periods q ON q.id=s.period_id WHERE q.id IS NULL""", 0),
-        "negative position values": ("SELECT count(*) FROM positions WHERE value<0", 0),
+        "invalid manager flags": ("SELECT count(*) FROM managers WHERE starred NOT IN (0,1)", 0),
+        "invalid manager-period fields": ("""SELECT count(*) FROM manager_periods
+          WHERE coverage_status NOT IN ('COMPLETE','PARTIAL','INFERRED','NOTICE')
+            OR confidential_omitted NOT IN (0,1) OR part_count<0""", 0),
+        "invalid positions": ("""SELECT count(*) FROM positions
+          WHERE value<0 OR shares<0 OR position_type NOT IN (0,1,2)
+            OR shares_type NOT IN (0,1,2)""", 0),
+        "orphan changes": ("""SELECT count(*) FROM stock_changes c
+          LEFT JOIN periods current ON current.id=c.current_period_id
+          LEFT JOIN periods previous ON previous.id=c.previous_period_id
+          LEFT JOIN securities s ON s.id=c.security_id
+          WHERE current.id IS NULL OR previous.id IS NULL OR s.id IS NULL
+            OR current.period_date<=previous.period_date""", 0),
+        "orphan change totals": ("""SELECT count(*) FROM period_change_totals t
+          LEFT JOIN periods current ON current.id=t.current_period_id
+          LEFT JOIN periods previous ON previous.id=t.previous_period_id
+          WHERE current.id IS NULL OR previous.id IS NULL
+            OR current.period_date<=previous.period_date""", 0),
+        "invalid market caps": ("SELECT count(*) FROM market_caps WHERE market_cap<=0", 0),
         "negative materialized statistics": ("""SELECT
           (SELECT count(*) FROM manager_period_stats
             WHERE position_count<0 OR security_count<0 OR total_value<0)+
@@ -615,10 +655,9 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
               OR security_count<0 OR manager_period_count<0 OR complete_manager_count<0
               OR partial_manager_count<0 OR inferred_manager_count<0
               OR notice_manager_count<0)""", 0),
-        "invalid coverage statuses": ("""SELECT count(*) FROM manager_periods
-          WHERE coverage_status NOT IN ('COMPLETE','PARTIAL','INFERRED','NOTICE')""", 0),
         "invalid summary reconciliation flags": ("""SELECT count(*) FROM filing_part_stats
-          WHERE observed_entry_count<0 OR observed_value<0
+          WHERE reported_entry_count<0 OR reported_value<0
+            OR observed_entry_count<0 OR observed_value<0
             OR has_discrepancy!=(coalesce(entry_count_matches=0,0)
               OR coalesce(value_matches=0,0))""", 0),
         "summary discrepancies marked complete": ("""SELECT count(*) FROM filing_part_stats s
@@ -677,9 +716,12 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
         "invalid dashboard statistics": ("""SELECT
           (SELECT count(*) FROM dashboard_period_stats
             WHERE weight_manager_count<0 OR comparable_manager_count<0)+
-          (SELECT count(*) FROM security_weight_stats
-            WHERE holder_count<=0 OR weight_sum<0 OR avg_weight<0 OR new_holder_count<0
-              OR weight_sum!=weight_sum OR avg_weight!=avg_weight)""", 0),
+          (SELECT count(*) FROM security_weight_stats w
+            JOIN dashboard_period_stats d ON d.period_id=w.period_id
+            WHERE w.holder_count<=0 OR w.weight_sum<0 OR w.avg_weight<0
+              OR w.new_holder_count<0 OR w.weight_sum!=w.weight_sum
+              OR w.avg_weight!=w.avg_weight OR w.holder_count>d.weight_manager_count
+              OR w.new_holder_count>d.comparable_manager_count)""", 0),
         "empty sector tickers": ("SELECT count(*) FROM sectors WHERE ticker=''", 0),
     }
     failures = []
@@ -761,6 +803,23 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
             "SELECT weight_manager_count,previous_period_id FROM dashboard_period_stats WHERE period_id=?",
             (latest_id,),
         ).fetchone() or (0, None)
+        latest_stored_count = con.execute(
+            "SELECT count(*) FROM security_weight_stats WHERE period_id=?", (latest_id,)
+        ).fetchone()[0]
+        latest_actual_count = con.execute("""SELECT count(*) FROM (
+            SELECT DISTINCT p.security_id FROM positions p
+            JOIN manager_periods mp
+              ON mp.manager_id=p.manager_id AND mp.period_id=p.period_id
+            JOIN manager_period_stats s
+              ON s.manager_id=p.manager_id AND s.period_id=p.period_id
+            WHERE p.period_id=? AND p.position_type=0
+              AND mp.coverage_status='COMPLETE' AND s.total_value>0)""",
+                                          (latest_id,)).fetchone()[0]
+        if latest_stored_count != latest_actual_count:
+            failures.append(
+                "latest-period security weight row count: "
+                f"expected {latest_actual_count}, found {latest_stored_count}"
+            )
         weight_mismatches = con.execute(f"""WITH actual AS ({DASHBOARD_WEIGHT_STATS_SQL})
           SELECT count(*) FROM security_weight_stats s
           LEFT JOIN actual a ON a.security_id=s.security_id
@@ -789,6 +848,28 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
     if schema_version is None or schema_version[0] != SCHEMA_VERSION:
         failures.append("schema-version metadata is absent or incorrect")
 
+    metadata = dict(con.execute("SELECT key,value FROM metadata"))
+    metadata_expectations = {
+        "period_count": con.execute("SELECT count(*) FROM periods").fetchone()[0],
+        "manager_count": con.execute("SELECT count(*) FROM managers").fetchone()[0],
+        "security_count": con.execute("SELECT count(*) FROM securities").fetchone()[0],
+        "position_count": con.execute("SELECT count(*) FROM positions").fetchone()[0],
+    }
+    for key, expected in metadata_expectations.items():
+        if metadata.get(key) != str(expected):
+            failures.append(
+                f"metadata {key}: expected {expected}, found {metadata.get(key)!r}"
+            )
+    latest_label = con.execute(
+        "SELECT label FROM periods ORDER BY period_date DESC LIMIT 1"
+    ).fetchone()
+    expected_latest = latest_label[0] if latest_label is not None else None
+    if metadata.get("latest_period") != expected_latest:
+        failures.append(
+            "metadata latest_period: "
+            f"expected {expected_latest!r}, found {metadata.get('latest_period')!r}"
+        )
+
     quick_check = [row[0] for row in con.execute("PRAGMA quick_check")]
     if quick_check != ["ok"]:
         failures.append("PRAGMA quick_check: " + "; ".join(quick_check))
@@ -806,6 +887,25 @@ def atomic_replace(temporary: Path, destination: Path) -> None:
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
+
+
+def paths_alias(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return left.resolve() == right.resolve()
+
+
+def validate_build_destination(sources: list[Path], destination: Path) -> None:
+    protected_inputs = [*sources, TICKER_MAP, MARKET_CAPS, STARRED_FUNDS, SECTORS]
+    lock_path = destination.with_name(f".{destination.name}.build.lock")
+    if paths_alias(destination, lock_path):
+        raise SystemExit("Database output and its build lock must be different paths")
+    for source in protected_inputs:
+        if paths_alias(destination, source):
+            raise SystemExit(f"Refusing to overwrite build input with database output: {source}")
+        if paths_alias(lock_path, source):
+            raise SystemExit(f"Refusing to use build input as database lock: {source}")
 
 
 def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
@@ -877,13 +977,6 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
 
     security_ids: dict[str, int] = {}
     next_security_id = 1
-    position_sql = """INSERT INTO positions
-      (manager_id,period_id,security_id,position_type,shares_type,value,shares)
-      VALUES (?,?,?,?,?,?,?)
-      ON CONFLICT(manager_id,period_id,security_id,position_type,shares_type) DO UPDATE SET
-        value=positions.value+excluded.value,
-        shares=coalesce(positions.shares,0)+coalesce(excluded.shares,0)"""
-
     for archive in sorted(archives, key=lambda a: min(date_iso(r["FILING_DATE"]) for r in a["submissions"])):
         path = archive["path"]
         print(f"Loading effective holdings from {path.name}…", flush=True)
@@ -926,11 +1019,11 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
                 batch.append((*context, security_id, position_type, shares_type,
                               position_value, number(row["SSHPRNAMT"])))
                 if len(batch) == 25_000:
-                    con.executemany(position_sql, batch)
+                    con.executemany(POSITION_UPSERT_SQL, batch)
                     loaded += len(batch)
                     batch.clear()
             if batch:
-                con.executemany(position_sql, batch)
+                con.executemany(POSITION_UPSERT_SQL, batch)
                 loaded += len(batch)
         con.commit()
         print(f"  applied {loaded:,} rows from effective filing parts", flush=True)
@@ -1128,6 +1221,7 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
 def build(sources: list[Path], destination: Path) -> None:
     if not sources:
         raise SystemExit("No *_form13f.zip archives found")
+    validate_build_destination(sources, destination)
     started = time.time()
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination_build_lock(destination):

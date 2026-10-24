@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
-import glob
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
 import hashlib
 import json
 import mimetypes
@@ -13,6 +15,7 @@ import os
 import re
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -27,7 +30,7 @@ STARRED_FUNDS = ROOT / "data" / "starred_funds.json"
 TICKER_MAP = ROOT / "data" / "cusip_tickers.json"
 SECTORS = ROOT / "data" / "sectors.json"
 PRICE_CACHE = ROOT / "data" / "prices.sqlite"
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 # Public URL prefix ("" at the root, "/13f" behind a path-routing proxy).  Set once at
 # startup from --base-path / $BASE_PATH; request_path() and render_document() read it.
 BASE_PATH = ""
@@ -97,10 +100,11 @@ def normalize_base_path(value: str) -> str:
         return ""
     if value.endswith("/"):
         value = value[:-1]
-    if not BASE_PATH_PATTERN.fullmatch(value):
+    if (not BASE_PATH_PATTERN.fullmatch(value)
+            or any(segment in {".", ".."} for segment in value[1:].split("/"))):
         raise ValueError(
             "Base path must be empty or look like /prefix or /a/b "
-            "(letters, digits, '.', '_', '~', '-'; no trailing slash)")
+            "(letters, digits, '.', '_', '~', '-'; no dot segments or trailing slash)")
     return value
 
 
@@ -121,27 +125,52 @@ def request_path(path: str) -> str:
 
 
 FINGERPRINTED_ASSETS = frozenset({"/dashboard.js", "/dashboard.css"})
-_asset_versions: dict[str, tuple[tuple[int, int], str]] = {}
+IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+_asset_versions: dict[str, tuple[tuple[int, int, int, int, int], bytes, str, float]] = {}
+_asset_versions_lock = threading.Lock()
+
+
+def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """Identity that changes for normal in-place writes and atomic replacements."""
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _asset_content(name: str) -> tuple[bytes, str, float] | None:
+    """Return cached bytes, full SHA-256, and mtime for one known static asset."""
+    path = ROOT / name
+    key = os.fspath(path)
+    try:
+        identity = _stat_identity(path.stat())
+    except OSError:
+        return None
+    with _asset_versions_lock:
+        cached = _asset_versions.get(key)
+        if cached is not None and cached[0] == identity:
+            return cached[1:]
+    try:
+        with path.open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            body = stream.read()
+    except OSError:
+        return None
+    identity = _stat_identity(info)
+    digest = hashlib.sha256(body).hexdigest()
+    entry = (identity, body, digest, info.st_mtime)
+    with _asset_versions_lock:
+        _asset_versions[key] = entry
+    return entry[1:]
 
 
 def asset_version(name: str) -> str:
-    """Short content hash of a static asset, cached by size and mtime; '' when the file is absent.
+    """Short content hash of a cached static asset; '' when the file is absent.
 
     Appended as ``?v=`` to the asset URLs in the served HTML so a new deployment
     never shows a stylesheet or script that a browser or CDN cached earlier.
     """
-    path = ROOT / name
-    try:
-        stat = path.stat()
-        key = (stat.st_size, stat.st_mtime_ns)
-        cached = _asset_versions.get(name)
-        if cached is not None and cached[0] == key:
-            return cached[1]
-        version = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
-    except OSError:
-        return ""
-    _asset_versions[name] = (key, version)
-    return version
+    content = _asset_content(name)
+    return content[1][:12] if content is not None else ""
 
 
 def render_document(name: str) -> bytes:
@@ -177,25 +206,49 @@ CREATE TABLE prices.metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT 
 INSERT INTO prices.metadata VALUES ('available','0');
 """
 PRICE_BAR_COLUMNS = frozenset({"symbol", "price_date", "close"})
+PRICE_METADATA_COLUMNS = frozenset({"key", "value"})
 
 
-def price_cache_problem(path: Path | None = None) -> str:
-    """'' when the price cache can be attached; otherwise a one-line reason for the operator."""
-    path = path or PRICE_CACHE
-    if not path.is_file():
-        return f"{path} is missing (run `make signals`, or copy data/prices.sqlite next to the database)"
-    if not os.access(path, os.R_OK):
-        return f"{path} is not readable by uid {os.getuid()} (check ownership/permissions of data/)"
+def _sqlite_read_only_uri(path: Path) -> str:
+    """A correctly escaped SQLite URI for an absolute read-only path."""
+    return path.resolve().as_uri() + "?mode=ro"
+
+
+@lru_cache(maxsize=16)
+def _price_cache_schema_problem(
+    path_text: str, _identity: tuple[int, int, int, int, int]
+) -> str:
+    """Inspect a stable price-cache file identity once, not once per request."""
+    path = Path(path_text)
     try:
-        with closing(sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)) as cache:
-            columns = {row[1] for row in cache.execute("PRAGMA table_info(bars)")}
+        with closing(sqlite3.connect(_sqlite_read_only_uri(path), uri=True)) as cache:
+            bar_columns = {row[1] for row in cache.execute("PRAGMA table_info(bars)")}
+            metadata_columns = {row[1] for row in cache.execute("PRAGMA table_info(metadata)")}
             tables = {row[0] for row in cache.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('bars','metadata')")}
     except (OSError, sqlite3.Error) as exc:
         return f"{path} could not be opened: {exc}"
-    if not (PRICE_BAR_COLUMNS.issubset(columns) and tables == {"bars", "metadata"}):
+    if not (PRICE_BAR_COLUMNS.issubset(bar_columns)
+            and PRICE_METADATA_COLUMNS.issubset(metadata_columns)
+            and tables == {"bars", "metadata"}):
         return f"{path} does not have the expected bars/metadata schema"
     return ""
+
+
+def price_cache_problem(path: Path | None = None) -> str:
+    """'' when the price cache can be attached; otherwise a one-line reason for the operator."""
+    path = Path(path or PRICE_CACHE)
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return f"{path} is missing (run `make signals`, or copy data/prices.sqlite next to the database)"
+    except OSError as exc:
+        return f"{path} could not be accessed: {exc}"
+    if not stat.S_ISREG(info.st_mode):
+        return f"{path} is not a regular file"
+    if not os.access(path, os.R_OK):
+        return f"{path} is not readable by uid {os.getuid()} (check ownership/permissions of data/)"
+    return _price_cache_schema_problem(os.fspath(path.resolve()), _stat_identity(info))
 
 
 def price_cache_is_usable(path: Path | None = None) -> bool:
@@ -212,7 +265,7 @@ def attach_price_cache(con: sqlite3.Connection) -> bool:
     """
     if price_cache_is_usable():
         try:
-            con.execute("ATTACH DATABASE ? AS prices", (f"file:{PRICE_CACHE.resolve()}?mode=ro",))
+            con.execute("ATTACH DATABASE ? AS prices", (_sqlite_read_only_uri(PRICE_CACHE),))
             return True
         except sqlite3.Error:
             pass
@@ -227,7 +280,8 @@ def attach_price_cache(con: sqlite3.Connection) -> bool:
 
 def price_mark(con: sqlite3.Connection) -> tuple[str, str]:
     """Return (mark_date, source) of the attached price cache; ('', '') when unusable."""
-    metadata = dict(con.execute("SELECT key,value FROM prices.metadata"))
+    metadata = dict(con.execute(
+        "SELECT key,value FROM prices.metadata WHERE key IN ('available','mark_date','source')"))
     if metadata.get("available") == "0":
         return "", ""
     mark_date = str(metadata.get("mark_date", ""))
@@ -270,7 +324,7 @@ def db() -> sqlite3.Connection:
     # Use normal SQLite read locking rather than immutable=1: ticker enrichment
     # can intentionally update the live database, and immutable readers are not
     # allowed to overlap a writer safely.
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
+    con = sqlite3.connect(_sqlite_read_only_uri(DB), uri=True, timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA query_only=ON")
     con.execute("PRAGMA cache_size=-32768")
@@ -395,8 +449,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        # Every non-API response revalidates: JS/CSS/HTML go stale across deploys
-        # otherwise.  API responses set no-store themselves before reaching here.
+        # Default non-API responses to revalidation.  An asset carrying its exact
+        # current fingerprint sets the narrow immutable exception itself; APIs set no-store.
         if not getattr(self, "_cache_control_sent", False):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
@@ -427,8 +481,61 @@ class Handler(SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 pass
 
-    def serve_static(self, path: str):
-        """Serve a prefix-free path: HTML through render_document, JS/CSS through the stdlib handler."""
+    @staticmethod
+    def _etag_matches(value: str, etag: str) -> bool:
+        return any(candidate in {"*", etag, "W/" + etag}
+                   for candidate in (part.strip() for part in value.split(",")))
+
+    def _asset_not_modified(self, etag: str, modified: float) -> bool:
+        if_none_match = self.headers.get("If-None-Match")
+        if if_none_match is not None:
+            return self._etag_matches(if_none_match, etag)
+        if_modified_since = self.headers.get("If-Modified-Since")
+        if if_modified_since is None:
+            return False
+        try:
+            since = parsedate_to_datetime(if_modified_since)
+        except (TypeError, IndexError, OverflowError, ValueError):
+            return False
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
+        if since.utcoffset() != timezone.utc.utcoffset(None):
+            return False
+        last_modified = datetime.fromtimestamp(modified, timezone.utc).replace(microsecond=0)
+        return last_modified <= since
+
+    def send_asset(self, name: str, query: str) -> None:
+        """Serve cached JS/CSS bytes with validators and safe fingerprint caching."""
+        content = _asset_content(name)
+        if content is None:
+            self.send_error(404, "Not found")
+            return
+        body, digest, modified = content
+        etag = f'"{digest}"'
+        cache_control = (IMMUTABLE_ASSET_CACHE_CONTROL
+                         if query == f"v={digest[:12]}" else "no-cache")
+        if self._asset_not_modified(etag, modified):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Last-Modified", self.date_time_string(modified))
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", self.date_time_string(modified))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+
+    def serve_static(self, path: str, query: str = ""):
+        """Serve a prefix-free path from the exact document/asset allowlist."""
         static = static_path_for(path)
         if static is None:
             self.send_error(404, "Not found")
@@ -436,27 +543,36 @@ class Handler(SimpleHTTPRequestHandler):
         if static[1:] in HTML_DOCUMENTS:
             self.send_document(static[1:])
             return
-        self.path = static
-        if self.command == "HEAD":
-            return super().do_HEAD()
-        return super().do_GET()
+        self.send_asset(static[1:], query)
+
+    def parsed_target(self):
+        if len(self.path) > MAX_QUERY_LENGTH:
+            self.json_response({"error": "Request target is too long"}, 414)
+            return None
+        try:
+            return urlparse(self.path)
+        except ValueError:
+            self.json_response({"error": "Invalid request target"}, 400)
+            return None
 
     def do_HEAD(self):
-        path = request_path(urlparse(self.path).path)
+        parsed = self.parsed_target()
+        if parsed is None:
+            return
+        path = request_path(parsed.path)
         if path.startswith("/api/"):
             self.json_response({"error": "Method not allowed"}, 405)
             return
-        self.serve_static(path)
+        self.serve_static(path, parsed.query)
 
     def do_GET(self):
-        if len(self.path) > MAX_QUERY_LENGTH:
-            self.json_response({"error": "Request target is too long"}, 414)
+        parsed = self.parsed_target()
+        if parsed is None:
             return
-        parsed = urlparse(self.path)
         path = request_path(parsed.path)
         if path.startswith("/api/"):
             try:
-                params = parse_qs(parsed.query, max_num_fields=64)
+                params = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=64)
                 with API_SLOTS:
                     self.handle_api(path, params)
             except ValueError as exc:
@@ -470,7 +586,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.log_error("Unexpected API error: %s", exc)
                 self.json_response({"error": "The request could not be completed"}, 500)
             return
-        self.serve_static(path)
+        self.serve_static(path, parsed.query)
 
     def handle_api(self, path, params):
         allowed = API_PARAMETERS.get(path)
@@ -500,7 +616,7 @@ class Handler(SimpleHTTPRequestHandler):
         meta = {r["key"]: r["value"] for r in con.execute("SELECT * FROM metadata")}
         periods = [dict(r) for r in con.execute("SELECT label,period_date FROM periods ORDER BY period_date DESC")]
         if not periods:
-            raise ValueError("The database does not contain any reporting periods")
+            raise sqlite3.DatabaseError("The database does not contain any reporting periods")
         snapshot = con.execute("""SELECT ps.position_count,ps.total_value,
           ps.position_manager_count,ps.security_count FROM period_stats ps
           JOIN periods q ON q.id=ps.period_id ORDER BY q.period_date DESC LIMIT 1""").fetchone()
@@ -519,7 +635,7 @@ class Handler(SimpleHTTPRequestHandler):
         current = con.execute(
             "SELECT id,label,period_date FROM periods ORDER BY period_date DESC LIMIT 1").fetchone()
         if current is None:
-            raise ValueError("The database does not contain any reporting periods")
+            raise sqlite3.DatabaseError("The database does not contain any reporting periods")
         comparison = con.execute(
             "SELECT id,label,period_date FROM periods ORDER BY period_date DESC LIMIT 1 OFFSET ?",
             (horizon if view == "movers" else 1,)).fetchone()
@@ -636,14 +752,13 @@ def database_is_current(trust: bool = False) -> bool:
     if not DB.exists():
         return False
     try:
-        with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as con:
+        with closing(sqlite3.connect(_sqlite_read_only_uri(DB), uri=True)) as con:
             metadata = dict(con.execute("SELECT key,value FROM metadata"))
         if metadata.get("schema_version") != SCHEMA_VERSION:
             return False
         if trust:
             return True
-        archive_paths = sorted((Path(path) for path in glob.glob(str(ARCHIVE_DIR / "*_form13f.zip"))),
-                               key=lambda path: path.name)
+        archive_paths = sorted(ARCHIVE_DIR.glob("*_form13f.zip"), key=lambda path: path.name)
         archive_names = [path.name for path in archive_paths]
         archive_hashes = [{"name": path.name, "sha256": sha256_file(path)} for path in archive_paths]
         market_cap_hash = sha256_file(MARKET_CAPS) if MARKET_CAPS.exists() else ""
@@ -658,6 +773,21 @@ def database_is_current(trust: bool = False) -> bool:
                 and metadata.get("sector_sha256", "") == sector_hash)
     except (OSError, sqlite3.Error, json.JSONDecodeError, TypeError):
         return False
+
+
+def ensure_database_ready(*, no_build: bool, trust: bool) -> None:
+    """Require a current database, rebuilding once only when explicitly allowed."""
+    if trust:
+        if not database_is_current(trust=True):
+            raise SystemExit(f"Database is missing or not schema version {SCHEMA_VERSION}: {DB}")
+        return
+    if database_is_current():
+        return
+    if no_build:
+        raise SystemExit("Database is missing or stale. Run: python3 build_database.py --force")
+    subprocess.run([sys.executable, str(ROOT / "build_database.py"), "--force"], check=True)
+    if not database_is_current():
+        raise SystemExit("Database is missing or stale. Run: python3 build_database.py --force")
 
 
 class ExplorerHTTPServer(ThreadingHTTPServer):
@@ -697,16 +827,19 @@ class IPv6ExplorerHTTPServer(ExplorerHTTPServer):
 
 
 if __name__ == "__main__":
-    parser=argparse.ArgumentParser(description="Serve the local 13F Dashboard")
-    parser.add_argument("--host",default="127.0.0.1")
-    parser.add_argument("--port",type=int,default=8013)
-    parser.add_argument("--no-build",action="store_true",help="Never rebuild; require a current database")
-    parser.add_argument("--base-path",default=os.environ.get("BASE_PATH",""),
-                        help="Public URL prefix such as /13f (default: $BASE_PATH, else the root)")
-    parser.add_argument("--trust-database",action="store_true",default=TRUST_DATABASE,
-                        help="Skip archive/JSON hashing; require only an existing database with the "
-                             "current schema version (default: $TRUST_DATABASE=1). Implies --no-build.")
-    args=parser.parse_args()
+    parser = argparse.ArgumentParser(description="Serve the local 13F Dashboard")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8013)
+    parser.add_argument(
+        "--no-build", action="store_true", help="Never rebuild; require a current database")
+    parser.add_argument(
+        "--base-path", default=os.environ.get("BASE_PATH", ""),
+        help="Public URL prefix such as /13f (default: $BASE_PATH, else the root)")
+    parser.add_argument(
+        "--trust-database", action="store_true", default=TRUST_DATABASE,
+        help="Skip archive/JSON hashing; require only an existing database with the "
+             "current schema version (default: $TRUST_DATABASE=1). Implies --no-build.")
+    args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     try:
@@ -716,24 +849,20 @@ if __name__ == "__main__":
     if args.trust_database:
         print("NOTICE: trusting data/13f.sqlite without re-hashing source archives (--trust-database)",
               file=sys.stderr)
-        if not database_is_current(trust=True):
-            raise SystemExit(f"Database is missing or not schema version {SCHEMA_VERSION}: {DB}")
-    else:
-        if not database_is_current() and not args.no_build:
-            subprocess.run([sys.executable,str(ROOT/"build_database.py"),"--force"],check=True)
-        if not database_is_current():
-            raise SystemExit("Database is missing or stale. Run: python3 build_database.py --force")
-    mimetypes.add_type("text/javascript",".js")
+    ensure_database_ready(no_build=args.no_build, trust=args.trust_database)
+    mimetypes.add_type("text/javascript", ".js")
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         print("WARNING: the dashboard is being exposed beyond this computer. Use only on a trusted network.",
               file=sys.stderr)
     server_class = IPv6ExplorerHTTPServer if ":" in args.host else ExplorerHTTPServer
-    server=server_class((args.host,args.port),Handler)
+    server = server_class((args.host, args.port), Handler)
     display_host = f"[{args.host}]" if ":" in args.host else args.host
     problem = price_cache_problem()
     if problem:
         print(f"NOTICE: price columns will show '—': {problem}", file=sys.stderr, flush=True)
     print(f"13F Dashboard is running at http://{display_host}:{args.port}{BASE_PATH}/", flush=True)
     print("Press Ctrl+C to stop.", flush=True)
-    try: server.serve_forever()
-    except KeyboardInterrupt: print("\nStopped.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")

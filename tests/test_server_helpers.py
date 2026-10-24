@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import os
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -189,7 +189,8 @@ class DashboardHelperTests(unittest.TestCase):
         # The fund-signals sidecar is no longer attached: only the main schema (and, for the
         # dashboard handler, the price cache) is visible to a request.
         with tempfile.TemporaryDirectory() as directory:
-            database = create_fixture_database(Path(directory) / "fixture.sqlite")
+            # Reserved URI characters in a workspace path must be percent-encoded.
+            database = create_fixture_database(Path(directory) / "reserved?#" / "fixture.sqlite")
             with mock.patch.object(server, "DB", database), closing(server.db()) as con:
                 self.assertEqual(con.execute("PRAGMA query_only").fetchone()[0], 1)
                 self.assertEqual([row["name"] for row in con.execute("PRAGMA database_list")], ["main"])
@@ -211,7 +212,12 @@ class DashboardHelperTests(unittest.TestCase):
             with closing(sqlite3.connect(no_metadata)) as con:
                 con.execute("CREATE TABLE bars(symbol TEXT,price_date TEXT,close REAL)")
                 con.commit()
-            for path in (root / "missing.sqlite", garbage, no_close, no_metadata):
+            bad_metadata = root / "bad-metadata.sqlite"
+            with closing(sqlite3.connect(bad_metadata)) as con:
+                con.execute("CREATE TABLE bars(symbol TEXT,price_date TEXT,close REAL)")
+                con.execute("CREATE TABLE metadata(name TEXT,payload TEXT)")
+                con.commit()
+            for path in (root / "missing.sqlite", garbage, no_close, no_metadata, bad_metadata):
                 with self.subTest(path=path.name), mock.patch.object(server, "PRICE_CACHE", path):
                     self.assertFalse(server.price_cache_is_usable())
                     with closing(self._read_only_connection()) as con:
@@ -223,6 +229,35 @@ class DashboardHelperTests(unittest.TestCase):
                             "price": None, "price_date": "", "day_change": None, "ytd_change": None,
                         })
                         self.assertEqual(con.execute("PRAGMA query_only").fetchone()[0], 1)
+
+    def test_price_cache_schema_check_is_cached_by_file_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = _price_cache(root / "prices.sqlite", FIXTURE_BARS,
+                                 {"mark_date": "2026-01-15"})
+            server._price_cache_schema_problem.cache_clear()
+            self.assertEqual(server.price_cache_problem(cache), "")
+            first = server._price_cache_schema_problem.cache_info()
+            self.assertEqual(server.price_cache_problem(cache), "")
+            second = server._price_cache_schema_problem.cache_info()
+            self.assertEqual((second.hits, second.misses), (first.hits + 1, first.misses))
+
+            # Atomic refreshes get a new inode and must be revalidated rather than
+            # inheriting the old file's cached schema result.
+            replacement = root / "replacement.sqlite"
+            with closing(sqlite3.connect(replacement)) as con:
+                con.execute("CREATE TABLE bars(symbol TEXT,price_date TEXT,close REAL)")
+                con.execute("CREATE TABLE metadata(name TEXT,payload TEXT)")
+                con.commit()
+            os.replace(replacement, cache)
+            self.assertIn("expected bars/metadata schema", server.price_cache_problem(cache))
+            replaced = server._price_cache_schema_problem.cache_info()
+            self.assertEqual(replaced.misses, second.misses + 1)
+
+            cache.unlink()
+            self.assertIn("is missing", server.price_cache_problem(cache))
+            _price_cache(cache, (), {"mark_date": "2026-01-15"})
+            self.assertEqual(server.price_cache_problem(cache), "")
 
     def test_attach_price_cache_reads_mark_day_and_year_to_date_closes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -394,6 +429,45 @@ class FreshnessTests(unittest.TestCase):
                     self.assertEqual(server.env_flag("THIRTEEN_F_FLAG"), expected)
 
 
+class StartupTests(unittest.TestCase):
+    def test_current_database_is_hashed_only_once(self) -> None:
+        with (
+            mock.patch.object(server, "database_is_current", return_value=True) as current,
+            mock.patch.object(server.subprocess, "run") as run,
+        ):
+            server.ensure_database_ready(no_build=False, trust=False)
+        current.assert_called_once_with()
+        run.assert_not_called()
+
+    def test_stale_database_is_rechecked_only_after_a_rebuild(self) -> None:
+        with (
+            mock.patch.object(server, "database_is_current", side_effect=(False, True)) as current,
+            mock.patch.object(server.subprocess, "run") as run,
+        ):
+            server.ensure_database_ready(no_build=False, trust=False)
+        self.assertEqual(current.call_count, 2)
+        run.assert_called_once_with(
+            [server.sys.executable, str(server.ROOT / "build_database.py"), "--force"], check=True)
+
+    def test_no_build_and_trust_modes_never_launch_a_build(self) -> None:
+        with (
+            mock.patch.object(server, "database_is_current", return_value=False) as current,
+            mock.patch.object(server.subprocess, "run") as run,
+            self.assertRaisesRegex(SystemExit, "Database is missing or stale"),
+        ):
+            server.ensure_database_ready(no_build=True, trust=False)
+        current.assert_called_once_with()
+        run.assert_not_called()
+
+        with (
+            mock.patch.object(server, "database_is_current", return_value=True) as current,
+            mock.patch.object(server.subprocess, "run") as run,
+        ):
+            server.ensure_database_ready(no_build=False, trust=True)
+        current.assert_called_once_with(trust=True)
+        run.assert_not_called()
+
+
 class BasePathHelperTests(unittest.TestCase):
     def test_normalize_base_path(self) -> None:
         for raw, expected in (("", ""), ("/", ""), ("  ", ""), ("/13f", "/13f"), ("/13f/", "/13f"),
@@ -401,7 +475,8 @@ class BasePathHelperTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(server.normalize_base_path(raw), expected)
         for raw in ("13f", "//x", "/x y", "/13f//", "/a//b", "/x?y", "/x#y", "/ü", "/x%20y",
-                    "http://host/13f", "/x\ny", "/x\\y", "/13f/;"):
+                    "http://host/13f", "/x\ny", "/x\\y", "/13f/;", "/.", "/..", "/a/./b",
+                    "/a/../b", "/../13f"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 server.normalize_base_path(raw)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh the local, timestamped market-cap snapshot used by Quarterly Changes.
+"""Refresh the local, timestamped market-cap and sector build inputs.
 
 The same Nasdaq stock-screener download also carries sector and display-name
 columns, so this script additionally writes the static ticker → sector/name
@@ -10,6 +10,8 @@ ETF screener (sector ``ETF``).  The market-cap output is unchanged.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, contextmanager
+import fcntl
 import json
 import math
 import os
@@ -93,17 +95,18 @@ def clean_symbol(value: object) -> str:
 
 
 def clean_text(value: object) -> str:
-    return " ".join(str(value or "").split())
+    cleaned = " ".join(str(value or "").split())
+    return "" if any(ord(char) < 32 for char in cleaned) else cleaned
 
 
 def clean_display_name(name: str) -> str:
     original = str(name or "")
     if "preferred" in original.lower():
-        return clean_text(original) or original
+        return clean_text(original)
     cleaned = _TRAILING_PARENTHETICAL.sub("", original)
     cleaned = _TRAILING_SUFFIX.sub("", cleaned, count=1)
     cleaned = clean_text(cleaned)
-    return cleaned or clean_text(original) or original
+    return cleaned or clean_text(original)
 
 
 def fetch_json(url: str) -> dict:
@@ -138,7 +141,9 @@ def screener_rows(payload: dict) -> list[dict]:
     candidates.append(payload.get("rows"))
     for rows in candidates:
         if isinstance(rows, list) and rows:
-            return [row for row in rows if isinstance(row, dict)]
+            valid = [row for row in rows if isinstance(row, dict)]
+            if valid:
+                return valid
     return []
 
 
@@ -183,7 +188,7 @@ def sector_snapshot(stock_rows: list[dict], etf_rows: list[dict], retrieved_at: 
         if symbol:
             name = clean_text(row.get("companyName") or row.get("name"))
             sectors[symbol] = {"sector": ETF_SECTOR, "name": name}
-    stock_count = 0
+    stock_symbols: set[str] = set()
     for row in stock_rows:
         symbol = clean_symbol(row.get("symbol"))
         if not symbol:
@@ -193,9 +198,11 @@ def sector_snapshot(stock_rows: list[dict], etf_rows: list[dict], retrieved_at: 
             "sector": clean_text(row.get("sector")),
             "name": clean_display_name(str(row.get("name") or "")),
         }
-        stock_count += 1
-    if stock_count < MIN_STOCK_SECTOR_ROWS:
-        raise ValueError(f"Nasdaq response contained only {stock_count:,} stock screener symbols")
+        stock_symbols.add(symbol)
+    if len(stock_symbols) < MIN_STOCK_SECTOR_ROWS:
+        raise ValueError(
+            f"Nasdaq response contained only {len(stock_symbols):,} unique stock screener symbols"
+        )
     sector_values = sorted({entry["sector"] for entry in sectors.values() if entry["sector"]})
     return {
         "source": SOURCE_NAME,
@@ -214,6 +221,61 @@ def fetch_snapshot() -> dict:
     return market_cap_snapshot(fetch_stock_rows(), datetime.now(timezone.utc).isoformat())
 
 
+def fsync_directory(path: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(path, flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def paths_alias(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return left.resolve() == right.resolve()
+
+
+def validate_distinct_paths(paths: dict[str, Path]) -> None:
+    entries = list(paths.items())
+    for index, (left_label, left_path) in enumerate(entries):
+        for right_label, right_path in entries[index + 1:]:
+            if paths_alias(left_path, right_path):
+                raise ValueError(
+                    f"{left_label} and {right_label} must be different paths"
+                )
+
+
+@contextmanager
+def exclusive_refresh_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+        handle = os.fdopen(descriptor, "r+", encoding="utf-8")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SystemExit(f"Another market-data refresh is already running: {path}") from exc
+        try:
+            handle.seek(0)
+            handle.truncate()
+            handle.write(f"pid={os.getpid()}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def write_atomic(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -222,7 +284,10 @@ def write_atomic(path: Path, payload: dict) -> None:
         with os.fdopen(handle, "w", encoding="utf-8") as output:
             json.dump(payload, output, ensure_ascii=False, separators=(",", ":"))
             output.write("\n")
-        temporary.replace(path)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        fsync_directory(path.parent)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -236,24 +301,54 @@ def main() -> None:
                         help="refresh market caps only; leave the sector mapping untouched")
     args = parser.parse_args()
 
+    outputs = {"--output": args.output}
+    if not args.skip_sectors:
+        outputs["--sectors-output"] = args.sectors_output
+    lock_paths = {
+        f"{label} lock": output.with_name(f".{output.name}.refresh.lock")
+        for label, output in outputs.items()
+    }
+    try:
+        validate_distinct_paths({**outputs, **lock_paths})
+    except ValueError as exc:
+        parser.error(str(exc))
+    with ExitStack() as locks:
+        for lock_path in sorted(set(lock_paths.values())):
+            locks.enter_context(exclusive_refresh_lock(lock_path))
+        refresh(args)
+
+
+def refresh(args: argparse.Namespace) -> None:
     retrieved_at = datetime.now(timezone.utc).isoformat()
     stock_rows = fetch_stock_rows()
     snapshot = market_cap_snapshot(stock_rows, retrieved_at)
+    sectors: dict | None = None
+    if not args.skip_sectors:
+        etf_rows: list[dict] = []
+        try:
+            etf_rows = fetch_etf_rows()
+        except Exception as exc:  # the ETF screener is best effort; stocks alone are still useful
+            print(
+                f"Warning: ETF screener unavailable ({exc}); writing stock sectors only",
+                file=sys.stderr,
+            )
+        # Validate both outputs before replacing either cache, minimizing the
+        # interval in which consumers can observe snapshots from different runs.
+        sectors = sector_snapshot(stock_rows, etf_rows, retrieved_at)
+
     write_atomic(args.output, snapshot)
+    if args.skip_sectors:
+        print(
+            f"Saved {len(snapshot['market_caps']):,} positive USD market caps to "
+            f"{args.output} at {snapshot['retrieved_at']}"
+        )
+        return
+    assert sectors is not None
+    write_atomic(args.sectors_output, sectors)
     print(
         f"Saved {len(snapshot['market_caps']):,} positive USD market caps to "
         f"{args.output} at {snapshot['retrieved_at']}"
     )
-    if args.skip_sectors:
-        return
-
-    etf_rows: list[dict] = []
-    try:
-        etf_rows = fetch_etf_rows()
-    except Exception as exc:  # the ETF screener is best effort; stocks alone are still useful
-        print(f"Warning: ETF screener unavailable ({exc}); writing stock sectors only", file=sys.stderr)
-    sectors = sector_snapshot(stock_rows, etf_rows, retrieved_at)
-    write_atomic(args.sectors_output, sectors)
     etf_count = sum(entry["sector"] == ETF_SECTOR for entry in sectors["sectors"].values())
     print(
         f"Saved {len(sectors['sectors']):,} ticker sectors ({etf_count:,} ETFs, "

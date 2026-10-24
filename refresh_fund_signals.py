@@ -12,7 +12,7 @@ import argparse
 import bisect
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
 import fcntl
 import hashlib
@@ -112,11 +112,28 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def sqlite_uri(path: Path, mode: str = "ro") -> str:
+    return path.resolve().as_uri() + f"?mode={mode}"
+
+
 @contextmanager
 def exclusive_lock(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+        handle = os.fdopen(descriptor, "a+b")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SystemExit(f"Another refresh holds the lock: {path}") from exc
         try:
             yield
         finally:
@@ -160,6 +177,10 @@ def nasdaq_symbol(ticker: str) -> str:
     return ticker.replace("/", ".")
 
 
+def supported_nasdaq_ticker(ticker: str) -> bool:
+    return re.fullmatch(r"[A-Z0-9.\-^]{1,32}", nasdaq_symbol(ticker)) is not None
+
+
 def parse_close(value: object) -> float | None:
     try:
         parsed = float(str(value).replace("$", "").replace(",", "").strip())
@@ -172,11 +193,11 @@ def read_limited(response, limit: int = MAX_RESPONSE_BYTES) -> bytes:
     declared = response.headers.get("Content-Length")
     if declared:
         try:
-            if int(declared) > limit:
-                raise ValueError("Nasdaq response is too large")
-        except ValueError as exc:
-            if str(exc) == "Nasdaq response is too large":
-                raise
+            declared_size = int(declared)
+        except (TypeError, ValueError):
+            declared_size = None
+        if declared_size is not None and declared_size > limit:
+            raise ValueError("Nasdaq response is too large")
     content_type = response.headers.get_content_type()
     if content_type not in {"application/json", "text/json", "text/plain"}:
         raise ValueError(f"Unexpected Nasdaq content type: {content_type}")
@@ -189,7 +210,7 @@ def read_limited(response, limit: int = MAX_RESPONSE_BYTES) -> bytes:
 def history_urls(ticker: str, from_date: str, to_date: str) -> list[str]:
     """Candidate Nasdaq history URLs for one window: the stock route, then the ETF route."""
     symbol = nasdaq_symbol(ticker)
-    if not re.fullmatch(r"[A-Z0-9.\-^]{1,32}", symbol):
+    if not supported_nasdaq_ticker(ticker):
         raise ValueError("Unsupported Nasdaq symbol")
     return [
         SOURCE_TEMPLATE.format(
@@ -302,17 +323,59 @@ def price_targets(con: sqlite3.Connection, trusted: dict[str, str]) -> tuple[set
     return symbols | display, earliest, len(display)
 
 
+def reusable_price_cache(path: Path) -> bool:
+    """Return whether an existing cache has the exact v1 tables safe to extend."""
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(sqlite_uri(path), uri=True)) as con:
+            bars = {str(row[1]) for row in con.execute("PRAGMA table_info(bars)")}
+            metadata = {str(row[1]) for row in con.execute("PRAGMA table_info(metadata)")}
+            if not {"symbol", "price_date", "close"}.issubset(bars):
+                return False
+            if not {"key", "value"}.issubset(metadata):
+                return False
+            version = con.execute(
+                "SELECT value FROM metadata WHERE key='schema_version'"
+            ).fetchone()
+            return version is not None and version[0] == "1"
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def set_requested_symbols(con: sqlite3.Connection, symbols: set[str]) -> None:
+    con.execute("DROP TABLE IF EXISTS temp.requested_symbols")
+    con.execute(
+        """CREATE TEMP TABLE requested_symbols(
+          symbol TEXT PRIMARY KEY COLLATE NOCASE) WITHOUT ROWID"""
+    )
+    normalized = sorted({str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()})
+    con.executemany("INSERT INTO requested_symbols VALUES (?)", ((symbol,) for symbol in normalized))
+
+
+def requested_mark_count(con: sqlite3.Connection, mark_date: str) -> int:
+    return int(con.execute(
+        """SELECT count(*) FROM requested_symbols r
+        WHERE EXISTS (SELECT 1 FROM bars b
+          WHERE b.symbol=r.symbol AND b.price_date=?)""",
+        (mark_date,),
+    ).fetchone()[0])
+
+
 def refresh_prices(
     main_db: Path, price_db: Path, trusted: dict[str, str], workers: int
 ) -> tuple[str, int, int]:
-    with closing(sqlite3.connect(f"file:{main_db}?mode=ro", uri=True)) as source:
+    with closing(sqlite3.connect(sqlite_uri(main_db), uri=True)) as source:
         symbols, earliest, display_count = price_targets(source, trusted)
     if not symbols:
-        raise ValueError("No trusted priced symbols were found")
+        raise ValueError("No price target symbols were found")
 
     candidate_end = completed_market_date().isoformat()
     probe_start = (date.fromisoformat(candidate_end) - timedelta(days=14)).isoformat()
-    probe_symbol = "AAPL" if "AAPL" in symbols else sorted(symbols)[0]
+    supported_symbols = sorted(symbol for symbol in symbols if supported_nasdaq_ticker(symbol))
+    if not supported_symbols:
+        raise ValueError("No price target has a supported Nasdaq symbol")
+    probe_symbol = "AAPL" if "AAPL" in supported_symbols else supported_symbols[0]
     probe = fetch_history(probe_symbol, probe_start, candidate_end)
     if not probe:
         raise ValueError("Could not establish the latest completed market close")
@@ -320,10 +383,13 @@ def refresh_prices(
 
     temporary = temporary_path(price_db)
     try:
-        if price_db.exists():
+        if reusable_price_cache(price_db):
             shutil.copy2(price_db, temporary)
+        elif price_db.exists():
+            print(f"Ignoring incompatible existing price cache: {price_db}", flush=True)
         with closing(sqlite3.connect(temporary)) as prices:
             prices.executescript(PRICE_SCHEMA)
+            set_requested_symbols(prices, symbols)
             failures: list[str] = []
             completed = 0
             print(
@@ -341,6 +407,14 @@ def refresh_prices(
                     try:
                         rows = future.result()
                         if rows:
+                            # A successful response is authoritative for this
+                            # window.  Replace it so corrected/removed vendor
+                            # rows cannot survive from an older cache.
+                            prices.execute(
+                                """DELETE FROM bars WHERE symbol=?
+                                AND price_date BETWEEN ? AND ?""",
+                                (ticker, earliest, mark_date),
+                            )
                             prices.executemany(
                                 "INSERT OR REPLACE INTO bars(symbol,price_date,close) VALUES (?,?,?)",
                                 ((ticker, price_date, close) for price_date, close in rows),
@@ -358,9 +432,7 @@ def refresh_prices(
                     if completed % 100 == 0:
                         prices.commit()
 
-            exact_mark = prices.execute(
-                "SELECT count(DISTINCT symbol) FROM bars WHERE price_date=?", (mark_date,)
-            ).fetchone()[0]
+            exact_mark = requested_mark_count(prices, mark_date)
             if exact_mark < min(MIN_PRICE_SYMBOLS, max(1, len(symbols) // 2)):
                 raise ValueError(
                     f"Only {exact_mark:,} symbols have the common {mark_date} close"
@@ -394,36 +466,46 @@ def refresh_prices(
 
 
 class PriceBook:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, symbols: set[str] | None = None):
         self.dates: dict[str, list[str]] = defaultdict(list)
         self.values: dict[str, list[float]] = defaultdict(list)
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
-            for symbol, price_date, close in con.execute(
-                "SELECT symbol,price_date,close FROM bars ORDER BY symbol,price_date"
-            ):
-                self.dates[symbol].append(price_date)
-                self.values[symbol].append(float(close))
+        with closing(sqlite3.connect(sqlite_uri(path), uri=True)) as con:
+            if symbols is None:
+                query = "SELECT symbol,price_date,close FROM bars ORDER BY symbol,price_date"
+            else:
+                set_requested_symbols(con, {str(symbol).strip().upper() for symbol in symbols})
+                query = """SELECT b.symbol,b.price_date,b.close FROM bars b
+                  JOIN requested_symbols r ON r.symbol=b.symbol
+                  ORDER BY b.symbol,b.price_date"""
+            for symbol, price_date, close in con.execute(query):
+                normalized = str(symbol).strip().upper()
+                self.dates[normalized].append(price_date)
+                self.values[normalized].append(float(close))
 
     def exact(self, symbol: str, price_date: str) -> float | None:
-        dates = self.dates.get(symbol)
+        normalized = str(symbol).strip().upper()
+        dates = self.dates.get(normalized)
         if not dates:
             return None
         index = bisect.bisect_left(dates, price_date)
-        return self.values[symbol][index] if index < len(dates) and dates[index] == price_date else None
+        return (self.values[normalized][index]
+                if index < len(dates) and dates[index] == price_date else None)
 
     def on_or_before(self, symbol: str, price_date: str) -> tuple[str, float] | None:
-        dates = self.dates.get(symbol)
+        normalized = str(symbol).strip().upper()
+        dates = self.dates.get(normalized)
         if not dates:
             return None
         index = bisect.bisect_right(dates, price_date) - 1
-        return (dates[index], self.values[symbol][index]) if index >= 0 else None
+        return (dates[index], self.values[normalized][index]) if index >= 0 else None
 
     def first_after(self, symbol: str, price_date: str) -> tuple[str, float] | None:
-        dates = self.dates.get(symbol)
+        normalized = str(symbol).strip().upper()
+        dates = self.dates.get(normalized)
         if not dates:
             return None
         index = bisect.bisect_right(dates, price_date)
-        return (dates[index], self.values[symbol][index]) if index < len(dates) else None
+        return (dates[index], self.values[normalized][index]) if index < len(dates) else None
 
 
 def closest_split_factor(ratio: float) -> float | None:
@@ -662,8 +744,8 @@ def materialize_scores(
 
 
 def build_scores(main_db: Path, price_db: Path, output_db: Path, trusted: dict[str, str], mark_date: str) -> None:
-    prices = PriceBook(price_db)
-    with closing(sqlite3.connect(f"file:{main_db}?mode=ro", uri=True)) as source:
+    prices = PriceBook(price_db, set(trusted.values()))
+    with closing(sqlite3.connect(sqlite_uri(main_db), uri=True)) as source:
         source.row_factory = sqlite3.Row
         source.execute("CREATE TEMP TABLE trusted_map(cusip TEXT PRIMARY KEY,ticker TEXT NOT NULL) WITHOUT ROWID")
         source.executemany("INSERT INTO trusted_map VALUES (?,?)", trusted.items())
@@ -721,6 +803,23 @@ def build_scores(main_db: Path, price_db: Path, output_db: Path, trusted: dict[s
         temporary.unlink(missing_ok=True)
 
 
+def paths_alias(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return left.resolve() == right.resolve()
+
+
+def validate_distinct_paths(paths: dict[str, Path]) -> None:
+    entries = list(paths.items())
+    for index, (left_label, left_path) in enumerate(entries):
+        for right_label, right_path in entries[index + 1:]:
+            if paths_alias(left_path, right_path):
+                raise ValueError(
+                    f"{left_label} and {right_label} must be different paths"
+                )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, default=MAIN_DB)
@@ -731,6 +830,20 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.workers <= 32:
         parser.error("--workers must be between 1 and 32")
+    output_paths = {
+        "--database": args.database,
+        "--price-cache": args.price_cache,
+        "--output": args.output,
+        "--ticker-map": args.ticker_map,
+    }
+    lock_paths = {
+        "--output lock": args.output.with_suffix(args.output.suffix + ".lock"),
+        "--price-cache lock": args.price_cache.with_suffix(args.price_cache.suffix + ".lock"),
+    }
+    try:
+        validate_distinct_paths({**output_paths, **lock_paths})
+    except ValueError as exc:
+        parser.error(str(exc))
     if not args.database.exists():
         raise SystemExit(f"Database does not exist: {args.database}")
     trusted = trusted_ticker_map(args.ticker_map)
@@ -738,8 +851,9 @@ def main() -> None:
         raise SystemExit("No exact/manual ticker mappings are available")
 
     started = time.time()
-    lock_path = args.output.with_suffix(args.output.suffix + ".lock")
-    with exclusive_lock(lock_path):
+    with ExitStack() as locks:
+        for lock_path in sorted(set(lock_paths.values())):
+            locks.enter_context(exclusive_lock(lock_path))
         mark_date, requested, priced = refresh_prices(
             args.database, args.price_cache, trusted, args.workers
         )

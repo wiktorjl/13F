@@ -8,7 +8,7 @@
 services:
   13f:
     build: .
-    image: 13f-explorer:latest
+    image: 13f-dashboard:latest
     restart: unless-stopped
     user: "1000:1000"            # must own ./data (chown -R 1000:1000 data)
     environment:

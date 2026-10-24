@@ -124,6 +124,7 @@ def exclusive_file_lock(path: Path, description: str):
         raise EnrichmentError(f"Cannot open {description} lock {path}: {exc}") from exc
     stream = os.fdopen(descriptor, "r+", encoding="utf-8")
     try:
+        os.fchmod(descriptor, 0o600)
         try:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -189,10 +190,8 @@ def table_columns(con: sqlite3.Connection, table: str) -> set[str]:
 def connect_database(path: Path, *, writable: bool = False) -> sqlite3.Connection:
     if not path.is_file():
         raise EnrichmentError(f"SQLite database not found: {path}")
-    if writable:
-        con = sqlite3.connect(path)
-    else:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    mode = "rw" if writable else "ro"
+    con = sqlite3.connect(path.resolve().as_uri() + f"?mode={mode}", uri=True)
     con.row_factory = sqlite3.Row
     return con
 
@@ -285,6 +284,9 @@ def load_cache(path: Path) -> dict[str, Any]:
     # Accept a legacy/simple {CUSIP: ticker}, {mappings: {...}}, or
     # {tickers: {...}} object without losing data.
     if "records" not in loaded:
+        legacy_overrides = loaded.get("manual_overrides", {})
+        if not isinstance(legacy_overrides, dict):
+            raise EnrichmentError(f"Ticker cache manual_overrides must be an object: {path}")
         if isinstance(loaded.get("tickers"), dict):
             source_mapping = loaded["tickers"]
         elif isinstance(loaded.get("mappings"), dict):
@@ -298,6 +300,7 @@ def load_cache(path: Path) -> dict[str, Any]:
             and normalize_ticker(ticker)
         }
         loaded = new_cache()
+        loaded["manual_overrides"] = legacy_overrides
         for cusip, ticker in simple.items():
             loaded["records"][cusip] = {
                 "ticker": ticker,
@@ -312,9 +315,23 @@ def load_cache(path: Path) -> dict[str, Any]:
         )
     if not isinstance(loaded.get("records"), dict):
         raise EnrichmentError(f"Ticker cache records must be an object: {path}")
+    invalid_records = [
+        str(cusip) for cusip, record in loaded["records"].items()
+        if not isinstance(record, dict)
+    ]
+    if invalid_records:
+        raise EnrichmentError(
+            f"Ticker cache records must contain objects: {path} "
+            f"({', '.join(invalid_records[:5])})"
+        )
     loaded.setdefault("manual_overrides", {})
     if not isinstance(loaded["manual_overrides"], dict):
         raise EnrichmentError(f"Ticker cache manual_overrides must be an object: {path}")
+    for raw_cusip, override in loaded["manual_overrides"].items():
+        cusip = normalize_cusip(raw_cusip)
+        if (not CUSIP_RE.fullmatch(cusip) or not isinstance(override, dict)
+                or not normalize_ticker(override.get("ticker"))):
+            raise EnrichmentError(f"Invalid manual ticker override for {raw_cusip!r}")
     ticker_mapping = loaded.get("tickers", loaded.get("mappings", {}))
     if not isinstance(ticker_mapping, dict):
         raise EnrichmentError(f"Ticker cache tickers must be an object: {path}")
@@ -333,9 +350,14 @@ def load_cache(path: Path) -> dict[str, Any]:
                 },
             )
     loaded.pop("mappings", None)
+    loaded["version"] = CACHE_VERSION
     loaded.setdefault("created_at", utc_now())
     loaded.setdefault("sources", {})
+    if not isinstance(loaded["sources"], dict):
+        raise EnrichmentError(f"Ticker cache sources must be an object: {path}")
     loaded.setdefault("stats", {})
+    if not isinstance(loaded["stats"], dict):
+        raise EnrichmentError(f"Ticker cache stats must be an object: {path}")
     return loaded
 
 
@@ -388,6 +410,15 @@ def sync_cache(cache: dict[str, Any]) -> None:
     }
 
 
+def fsync_directory(path: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(path, flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def atomic_write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_name = tempfile.mkstemp(
@@ -401,6 +432,7 @@ def atomic_write_json(path: Path, value: object) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        fsync_directory(path.parent)
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -418,6 +450,7 @@ def atomic_write_bytes(path: Path, value: bytes) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        fsync_directory(path.parent)
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -976,14 +1009,16 @@ def update_database(path: Path, mappings: dict[str, str], *, dry_run: bool) -> N
                 print(f"Database preview: {message}")
                 return
             raise EnrichmentError(message)
-        updates, already, conflicts = database_update_counts(con, mappings)
         if dry_run:
+            updates, already, conflicts = database_update_counts(con, mappings)
             print(
                 f"Database preview: {len(updates):,} blank tickers would be filled; "
                 f"{already:,} already match; {conflicts:,} conflicts would be preserved"
             )
             return
         con.execute("BEGIN IMMEDIATE")
+        updates, already, conflicts = database_update_counts(con, mappings)
+        changes_before = con.total_changes
         con.executemany(
             """
             UPDATE securities SET ticker=?
@@ -991,9 +1026,10 @@ def update_database(path: Path, mappings: dict[str, str], *, dry_run: bool) -> N
             """,
             updates,
         )
+        filled = con.total_changes - changes_before
         con.commit()
         print(
-            f"Database updated: {len(updates):,} tickers filled; "
+            f"Database updated: {filled:,} tickers filled; "
             f"{already:,} already matched; {conflicts:,} conflicts preserved"
         )
     except Exception:
@@ -1053,6 +1089,30 @@ def positive_int(value: str) -> int:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be greater than zero")
     return parsed
+
+
+def same_path(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except (FileNotFoundError, OSError):
+        return left.resolve() == right.resolve()
+
+
+def validate_runtime_paths(args: argparse.Namespace) -> None:
+    if args.dry_run:
+        return
+    paths = [("--db", args.db), ("--cache", args.cache)]
+    if not args.skip_sec:
+        paths.append(("--sec-cache", args.sec_cache))
+    paths.append(("--cache lock", args.cache.with_name(f".{args.cache.name}.lock")))
+    if getattr(args, "update_db", False):
+        paths.append(("--db lock", args.db.with_name(f".{args.db.name}.build.lock")))
+    for index, (left_name, left_path) in enumerate(paths):
+        for right_name, right_path in paths[index + 1:]:
+            if same_path(left_path, right_path):
+                raise EnrichmentError(
+                    f"{left_name} and {right_name} must be different paths"
+                )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1142,6 +1202,7 @@ def run(args: argparse.Namespace) -> int:
         raise EnrichmentError("--timeout must be greater than zero")
     if args.sec_max_age_days < 0:
         raise EnrichmentError("--sec-max-age-days must be zero or greater")
+    validate_runtime_paths(args)
 
     con = connect_database(args.db)
     try:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -65,6 +66,17 @@ class ScalarBuildHelperTests(unittest.TestCase):
         self.assertEqual([part["accession"] for part in parts], ["reset"])
         self.assertEqual(coverage, "COMPLETE")
 
+        # A later full filing is a true reset: an earlier orphan/unknown
+        # amendment must not permanently taint the canonical snapshot.
+        orphan = event("orphan", "NEW HOLDINGS", date="2025-08-13", amendment=1)
+        parts, _, coverage = build_database.effective_chain([orphan, restatement])
+        self.assertEqual([part["accession"] for part in parts], ["reset"])
+        self.assertEqual(coverage, "COMPLETE")
+        unknown = event("unknown", "UNKNOWN AMENDMENT", date="2025-08-13", amendment=1)
+        parts, _, coverage = build_database.effective_chain([unknown, restatement])
+        self.assertEqual([part["accession"] for part in parts], ["reset"])
+        self.assertEqual(coverage, "COMPLETE")
+
         _, _, coverage = build_database.effective_chain([event("only-add", "NEW HOLDINGS")])
         self.assertEqual(coverage, "INFERRED")
         _, _, coverage = build_database.effective_chain([event("partial", "BASE", confidential="Y")])
@@ -99,7 +111,12 @@ class SnapshotLoaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             ticker_file = root / "tickers.json"
-            ticker_file.write_text(json.dumps({"tickers": {" abc ": " xyz ", "empty": ""}}))
+            ticker_file.write_text(json.dumps({
+                "tickers": {
+                    " abc ": " xyz ", "empty": "", "spaces": "   ",
+                    "none": None, "   ": "BAD",
+                },
+            }))
             tickers, digest = build_database.load_ticker_map_snapshot(ticker_file)
             self.assertEqual(tickers, {"ABC": "XYZ"})
             self.assertEqual(digest, hashlib.sha256(ticker_file.read_bytes()).hexdigest())
@@ -193,6 +210,44 @@ class SnapshotLoaderTests(unittest.TestCase):
                     build_database.member(archive, "MISSING.tsv")
 
 
+class PositionAggregationTests(unittest.TestCase):
+    def test_duplicate_rows_preserve_unknown_share_totals(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as con:
+            con.executescript(build_database.SCHEMA)
+            rows = (
+                (1, 1, 1, 0, 0, 10, 2.0),
+                (1, 1, 1, 0, 0, 20, 3.0),
+                (1, 1, 2, 0, 0, 10, None),
+                (1, 1, 2, 0, 0, 20, 3.0),
+                (1, 1, 3, 0, 0, 10, None),
+                (1, 1, 3, 0, 0, 20, None),
+            )
+            con.executemany(build_database.POSITION_UPSERT_SQL, rows)
+            aggregated = {
+                row[0]: (row[1], row[2])
+                for row in con.execute(
+                    "SELECT security_id,value,shares FROM positions ORDER BY security_id"
+                )
+            }
+            self.assertEqual(aggregated, {1: (30, 5.0), 2: (30, None), 3: (30, None)})
+
+    def test_database_output_cannot_alias_a_source_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.zip"
+            source.write_bytes(b"fixture")
+            destination = Path(directory) / "database.sqlite"
+            os.link(source, destination)
+            with self.assertRaisesRegex(SystemExit, "Refusing to overwrite build input"):
+                build_database.validate_build_destination([source], destination)
+
+            lock_source = Path(directory) / ".other.sqlite.build.lock"
+            lock_source.write_bytes(b"fixture")
+            with self.assertRaisesRegex(SystemExit, "database lock"):
+                build_database.validate_build_destination(
+                    [lock_source], Path(directory) / "other.sqlite"
+                )
+
+
 class DisplayNameCleanupTests(unittest.TestCase):
     def test_conservative_suffix_and_parenthetical_removal(self) -> None:
         clean = refresh_market_caps.clean_display_name
@@ -223,6 +278,7 @@ class DisplayNameCleanupTests(unittest.TestCase):
             # No leading whitespace means no suffix; an all-suffix name stays intact.
             "CommonStock": "CommonStock",
             "Common Stock": "Common Stock",
+            "Preferred Corp. Preferred Stock\x00": "",
             "": "",
         }
         for raw, expected in cases.items():
@@ -235,11 +291,18 @@ class DisplayNameCleanupTests(unittest.TestCase):
         self.assertEqual(refresh_market_caps.screener_rows({"data": {"data": {"rows": rows}}}), rows)
         self.assertEqual(refresh_market_caps.screener_rows({"data": {"records": {"data": {"rows": rows}}}}), rows)
         self.assertEqual(refresh_market_caps.screener_rows({"rows": rows}), rows)
+        self.assertEqual(
+            refresh_market_caps.screener_rows(
+                {"data": {"rows": [None], "data": {"rows": rows}}}
+            ),
+            rows,
+        )
         self.assertEqual(refresh_market_caps.screener_rows({"data": None}), [])
         self.assertEqual(refresh_market_caps.clean_symbol(" brk/b "), "BRK/B")
         self.assertEqual(refresh_market_caps.clean_symbol("A\x01B"), "")
         self.assertEqual(refresh_market_caps.clean_symbol("X" * 33), "")
         self.assertEqual(refresh_market_caps.clean_symbol(None), "")
+        self.assertEqual(refresh_market_caps.clean_text("bad\x00text"), "")
 
     def test_sector_snapshot_merges_etfs_with_stock_precedence(self) -> None:
         stock_rows = [{"symbol": "AAPL", "sector": "Technology", "name": "Apple Inc. Common Stock"},
@@ -259,6 +322,30 @@ class DisplayNameCleanupTests(unittest.TestCase):
         self.assertEqual(snapshot["etf_source_page"], refresh_market_caps.ETF_SOURCE_PAGE)
         with self.assertRaisesRegex(ValueError, "stock screener symbols"):
             refresh_market_caps.sector_snapshot(stock_rows, etf_rows, "2026-01-01T00:00:00+00:00")
+        duplicates = [
+            {"symbol": "ONLY", "sector": "Technology", "name": "Only Inc."},
+            {"symbol": "only", "sector": "Technology", "name": "Only Inc."},
+        ]
+        with unittest.mock.patch.object(refresh_market_caps, "MIN_STOCK_SECTOR_ROWS", 2):
+            with self.assertRaisesRegex(ValueError, "unique stock screener symbols"):
+                refresh_market_caps.sector_snapshot(
+                    duplicates, [], "2026-01-01T00:00:00+00:00"
+                )
+
+    def test_market_snapshot_paths_cannot_alias_derived_locks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "market_caps.json"
+            with self.assertRaisesRegex(ValueError, "different paths"):
+                refresh_market_caps.validate_distinct_paths(
+                    {
+                        "--output": output,
+                        "--sectors-output": root / ".market_caps.json.refresh.lock",
+                        "--output lock": output.with_name(
+                            f".{output.name}.refresh.lock"
+                        ),
+                    }
+                )
 
 
 # Ground truth for the fixture's dashboard rollups, derived from tests.support
@@ -409,6 +496,21 @@ class DatabaseValidatorTests(unittest.TestCase):
             "orphan security weight stats":
                 "INSERT INTO security_weight_stats VALUES (3,99,1,0.5,50.0,0)",
             "empty sector tickers": "INSERT INTO sectors VALUES ('','Technology','Nameless')",
+        }
+        for label, sql in tampers.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                path = create_fixture_database(Path(directory) / "fixture.sqlite")
+                with closing(sqlite3.connect(path)) as con:
+                    con.execute(sql)
+                    with self.assertRaisesRegex(ValueError, label):
+                        build_database.validate_database(con, expected_period_count=3)
+
+    def test_validator_owns_core_and_metadata_invariants(self) -> None:
+        tampers = {
+            "invalid positions": "UPDATE positions SET shares=-1 WHERE manager_id=1 AND period_id=1 AND security_id=1",
+            "orphan changes": "UPDATE stock_changes SET previous_period_id=99 WHERE current_period_id=2 AND security_id=1 AND position_type=0",
+            "metadata position_count": "UPDATE metadata SET value='999' WHERE key='position_count'",
+            "metadata latest_period": "UPDATE metadata SET value='wrong' WHERE key='latest_period'",
         }
         for label, sql in tampers.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:

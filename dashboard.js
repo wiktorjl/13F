@@ -46,8 +46,9 @@ const NAME_TOKENS = new Map([
   ['SPA', 'SpA'], ['NA', 'NA'], ['DE', 'DE'], ['DEL', 'Del'], ['TR', 'Tr'], ['FD', 'Fd'], ['FDS', 'Fds']
 ]);
 
-// `meta` caches the one /api/meta response the About page needs (null until it has arrived successfully).
-const state = {view: 'holdings', horizon: 1, side: 'gainers', sort: 'metric', direction: 'desc', page: 1, unmapped: 'exclude', count: 0, requestId: 0, meta: null};
+// `meta` caches the one /api/meta response the About page needs; `metaRequest` also shares an in-flight request
+// when someone leaves and re-enters About before that response arrives.
+const state = {view: 'holdings', horizon: 1, side: 'gainers', sort: 'metric', direction: 'desc', page: 1, unmapped: 'exclude', count: 0, requestId: 0, meta: null, metaRequest: null};
 
 const fmtInt = new Intl.NumberFormat('en-US', {maximumFractionDigits: 0});
 const MONTHS = new Map([
@@ -266,6 +267,7 @@ function renderChrome() {
     $('#dashPager').hidden = true;
     return;
   }
+  $('#dashTable').setAttribute('aria-label', VIEW_TITLES[state.view]);
   $('#dashControls').hidden = state.view !== 'movers';
   $$('#dashSide a').forEach(link => {
     setActive(link, link.dataset.side === state.side);
@@ -323,6 +325,10 @@ function setStatus(text, error = false) {
   status.hidden = false;
 }
 
+function setBusy(busy) {
+  $('#dashTable').setAttribute('aria-busy', String(busy));
+}
+
 function setPagerLink(link, enabled, page) {
   link.classList.toggle('disabled', !enabled);
   if (enabled) link.removeAttribute('aria-disabled');
@@ -341,6 +347,7 @@ function renderRows(data) {
   const rows = Array.isArray(data.rows) ? data.rows : [];
   state.count = Math.max(0, Math.trunc(toNumber(data.count) ?? 0));
   $('#dashRows').innerHTML = rows.map(row => rowHtml(row, state.view)).join('');
+  setBusy(false);
   if (rows.length) $('#dashStatus').hidden = true;
   else setStatus('No rows.');
   renderPager();
@@ -368,27 +375,36 @@ function renderAbout(meta) {
   $('#aboutBuild').textContent = BUILD_VERSION || '—';
 }
 
-// /api/meta is fetched once and kept; a failed fetch leaves the dashes in place and is retried on the next visit.
+// /api/meta is fetched once and kept. Concurrent visits share the same promise; a failed fetch clears that promise
+// so the dashes remain and the next visit can retry.
 async function loadAbout() {
   if (state.meta) {
     renderAbout(state.meta);
     return;
   }
   renderAbout(null);
-  let meta;
+  if (!state.metaRequest) {
+    state.metaRequest = api('/api/meta')
+      .then(meta => {
+        state.meta = meta;
+        return meta;
+      })
+      .finally(() => {
+        state.metaRequest = null;
+      });
+  }
   try {
-    meta = await api('/api/meta');
+    renderAbout(await state.metaRequest);
   } catch (_) {
     return;
   }
-  state.meta = meta;
-  renderAbout(meta);
 }
 
 async function load() {
   // Bumping the request id also drops any row response still in flight when About takes over.
   const requestId = ++state.requestId;
   if (state.view === 'about') {
+    setBusy(false);
     loadAbout();
     return;
   }
@@ -406,12 +422,16 @@ async function load() {
   params.set('size', String(PAGE_SIZE));
   $('#dashRows').innerHTML = '';
   $('#dashPager').hidden = true;
+  setBusy(true);
   setStatus('Loading…');
   let data;
   try {
     data = await api('/api/dashboard', params);
   } catch (_) {
-    if (requestId === state.requestId) setStatus('', true);
+    if (requestId === state.requestId) {
+      setBusy(false);
+      setStatus('', true);
+    }
     return;
   }
   if (requestId !== state.requestId) return;

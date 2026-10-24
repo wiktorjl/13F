@@ -2,9 +2,10 @@
   color-scheme: light;
   --bg: #F5F2EB;
   --text: #2C2A26;
-  --positive: #5A7D5A;
-  --negative: #A65D57;
-  --accent: #8C7B6B;
+  /* Muted, but still at least 4.5:1 against the page background for 14px labels and market changes. */
+  --positive: #4E714E;
+  --negative: #98504B;
+  --accent: #75665A;
   --rule: #E0DCD5;
 }
 

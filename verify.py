@@ -30,7 +30,7 @@ JAVASCRIPT_FILES = ("dashboard.js",)
 DASHBOARD_IDS = frozenset({
     "dashLogo", "dashNav", "dashMain", "dashControls", "dashSide", "dashHorizon",
     "dashTable", "dashHead", "dashRows", "dashStatus", "dashPager", "dashPrev", "dashNext",
-    "dashAbout", "aboutQuarters", "aboutSpan", "aboutManagers",
+    "dashAbout", "aboutQuarters", "aboutSpan", "aboutManagers", "aboutBuild",
 })
 
 
@@ -61,12 +61,15 @@ class DocumentAudit(HTMLParser):
         # 'unsafe-inline', which the CSP deliberately does not grant.
         if tag == "style" or any(name == "style" or name.startswith("on") for name, _ in attrs):
             self.inline_styles += 1
-        rel = set(str(values.get("rel", "")).split())
+        rel = {token.lower() for token in str(values.get("rel", "")).split()}
         if tag == "link" and "stylesheet" in rel:
             if values.get("href"):
                 self.stylesheets.append(str(values["href"]))
         if tag == "link" and rel & {"preload", "modulepreload"}:
             self.preloads.append(str(values.get("href") or ""))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
 
 
 def audit_document(name: str, *, scripts: list[str], stylesheets: list[str],
@@ -102,6 +105,12 @@ def syntax_checks() -> dict[str, Any]:
     for path in python_files:
         py_compile.compile(str(path), doraise=True)
 
+    if build_database.SCHEMA_VERSION != server.SCHEMA_VERSION:
+        raise VerificationFailure(
+            "Builder/server schema versions differ: "
+            f"{build_database.SCHEMA_VERSION!r} != {server.SCHEMA_VERSION!r}"
+        )
+
     node = shutil.which("node")
     if not node:
         raise VerificationFailure("Node.js is required for the deterministic JavaScript syntax check")
@@ -130,11 +139,6 @@ def run_unittests() -> None:
         raise VerificationFailure("The unittest suite failed")
 
 
-def _scalar(con: sqlite3.Connection, sql: str, values: tuple[Any, ...] = ()) -> Any:
-    row = con.execute(sql, values).fetchone()
-    return row[0] if row is not None else None
-
-
 def check_database(path: Path, *, require_fresh: bool) -> dict[str, Any]:
     path = Path(path).resolve()
     if not path.is_file():
@@ -146,58 +150,15 @@ def check_database(path: Path, *, require_fresh: bool) -> dict[str, Any]:
             raise VerificationFailure(
                 "Production database is stale or incomplete; run `python3 build_database.py --force`"
             )
-    uri = f"file:{path}?mode=ro"
+    uri = path.as_uri() + "?mode=ro"
     with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=30)) as con:
-        quick_check = [row[0] for row in con.execute("PRAGMA quick_check")]
-        if quick_check != ["ok"]:
-            raise VerificationFailure("PRAGMA quick_check failed: " + "; ".join(quick_check))
         con.execute("PRAGMA query_only=ON")
-        period_count = int(_scalar(con, "SELECT count(*) FROM periods"))
+        period_count = int(con.execute("SELECT count(*) FROM periods").fetchone()[0])
+        # The builder's validator is the single invariant definition and also
+        # runs quick_check.  Keeping the gate here avoids a second full scan of
+        # a production snapshot.
         build_database.validate_database(con, expected_period_count=period_count)
-        zero_checks = {
-            "invalid manager flags": "SELECT count(*) FROM managers WHERE starred NOT IN (0,1)",
-            "invalid positions": """SELECT count(*) FROM positions
-              WHERE value<0 OR shares<0 OR position_type NOT IN (0,1,2) OR shares_type NOT IN (0,1,2)""",
-            "orphan changes": """SELECT count(*) FROM stock_changes c
-              LEFT JOIN periods current ON current.id=c.current_period_id
-              LEFT JOIN periods previous ON previous.id=c.previous_period_id
-              LEFT JOIN securities s ON s.id=c.security_id
-              WHERE current.id IS NULL OR previous.id IS NULL OR s.id IS NULL
-                OR current.period_date<=previous.period_date""",
-            "orphan change totals": """SELECT count(*) FROM period_change_totals t
-              LEFT JOIN periods current ON current.id=t.current_period_id
-              LEFT JOIN periods previous ON previous.id=t.previous_period_id
-              WHERE current.id IS NULL OR previous.id IS NULL OR current.period_date<=previous.period_date""",
-            "invalid market caps": "SELECT count(*) FROM market_caps WHERE market_cap<=0",
-        }
-        failures = []
-        for label, sql in zero_checks.items():
-            count = int(_scalar(con, sql))
-            if count:
-                failures.append(f"{label}: {count}")
-
         metadata = dict(con.execute("SELECT key,value FROM metadata"))
-        count_tables = {
-            "period_count": "periods",
-            "manager_count": "managers",
-            "security_count": "securities",
-            "position_count": "positions",
-        }
-        for key, table in count_tables.items():
-            actual = int(_scalar(con, f"SELECT count(*) FROM {table}"))
-            if metadata.get(key) != str(actual):
-                failures.append(f"metadata {key}: expected {actual}, found {metadata.get(key)!r}")
-        latest = _scalar(con, "SELECT label FROM periods ORDER BY period_date DESC LIMIT 1")
-        if metadata.get("latest_period") != latest:
-            failures.append(
-                f"metadata latest_period: expected {latest!r}, found {metadata.get('latest_period')!r}"
-            )
-        if metadata.get("schema_version") != server.SCHEMA_VERSION:
-            failures.append(
-                f"schema version: expected {server.SCHEMA_VERSION}, found {metadata.get('schema_version')!r}"
-            )
-        if failures:
-            raise VerificationFailure("Database invariant failures: " + " | ".join(failures))
         return {
             "path": str(path),
             "bytes": path.stat().st_size,
