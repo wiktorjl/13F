@@ -203,6 +203,7 @@ def create_fixture_database(path: Path) -> Path:
             "market_cap_source": "Fixture market caps",
             "market_cap_retrieved_at": "2026-01-15T00:00:00+00:00",
             "sector_sha256": "",
+            "cusip_successors_sha256": "",
             "sector_source": "Fixture sectors",
             "sector_retrieved_at": "2026-01-15T00:00:00+00:00",
             "sector_count": str(len(SECTORS)),
@@ -226,7 +227,8 @@ def running_server(database: Path) -> Iterator[tuple[str, int]]:
     try:
         server.DB = Path(database)
         httpd = server.ExplorerHTTPServer(("127.0.0.1", 0), QuietHandler)
-        thread = threading.Thread(target=httpd.serve_forever, name="fixture-http", daemon=True)
+        thread = threading.Thread(  # shutdown() waits for one poll, so the 0.5s default dominates the suite.
+            target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, name="fixture-http", daemon=True)
         thread.start()
         host, port = httpd.server_address[:2]
         yield str(host), int(port)

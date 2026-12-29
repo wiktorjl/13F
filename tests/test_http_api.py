@@ -141,6 +141,7 @@ class HTTPIntegrationTests(unittest.TestCase):
             "/": (DOCTYPE, "dashboard.html"),
             "/initiations": (DOCTYPE, "dashboard.html"),
             "/movers": (DOCTYPE, "dashboard.html"),
+            "/map": (DOCTYPE, "dashboard.html"),
             "/about": (DOCTYPE, "dashboard.html"),
             "/movers?horizon=2&side=losers&page=2": (DOCTYPE, "dashboard.html"),
             "/?sort=ticker&direction=asc": (DOCTYPE, "dashboard.html"),
@@ -361,11 +362,31 @@ class HTTPIntegrationTests(unittest.TestCase):
             self.assertNotIn(removed, payload)
         self.assertEqual(headers.get("cache-control"), "no-store")
 
+    def test_map_reports_both_factors_of_the_average_weight(self) -> None:
+        payload, headers = self.request_json("/api/map")
+        self.assertEqual(headers.get("cache-control"), "no-store")
+        self.assertEqual(payload["period"], "31-DEC-2025")
+        self.assertEqual([p["period_date"] for p in payload["periods"]], ["2025-06-30", "2025-09-30", "2025-12-31"])
+        # Gamma's middle quarter is PARTIAL, so it leaves that quarter's universe.
+        self.assertEqual([p["manager_count"] for p in payload["periods"]], [3, 2, 3])
+        holdings, _ = self.request_json("/api/dashboard?view=holdings")
+        self.assertEqual([(r["ticker"], round(r["series"][-1][1], 4)) for r in payload["rows"]],
+                         [(r["ticker"], r["metric"]) for r in holdings["rows"]])
+        rows = {r["ticker"]: r for r in payload["rows"]}
+        # Alpha 900/2,650 and Gamma 800/800 hold NVDA in the latest quarter; Beta does not.
+        self.assertEqual(rows["NVDA"]["name"], "NVIDIA Corporation")
+        holders, weight = rows["NVDA"]["series"][-1]
+        self.assertAlmostEqual(holders, 100 * 2 / 3, places=3)
+        self.assertAlmostEqual(weight, 100 * (900 / 2650 + 1) / 3, places=5)
+        # Nobody complete reported MSFT in the middle quarter: a gap, not a zero.
+        self.assertIsNone(rows["MSFT"]["series"][1])
+
     def test_unknown_query_parameters_are_rejected_before_dispatch(self) -> None:
         paths = (
             "/api/meta?x=1", "/api/meta?period=31-DEC-2025", "/api/dashboard?x=1",
             "/api/dashboard?view=holdings&period=31-DEC-2025", "/api/dashboard?view=holdings&q=AAPL",
             "/api/meta?x", "/api/meta?x=", "/api/dashboard?x", "/api/dashboard?x=",
+            "/api/map?horizon=1", "/api/map?ticker=NVDA", "/api/map?x",
         )
         for path in paths:
             with self.subTest(path=path):
@@ -700,7 +721,7 @@ class DashboardFixtureVariantTests(unittest.TestCase):
                 mock.patch.object(server, "PRICE_CACHE", root / "missing-prices.sqlite"),
                 running_server(database) as address,
             ):
-                for path in ("/api/meta", "/api/dashboard"):
+                for path in ("/api/meta", "/api/dashboard", "/api/map"):
                     with self.subTest(path=path):
                         status, headers, body = http_request(address, path)
                         self.assertEqual(status, 500)
@@ -955,6 +976,7 @@ class BasePathTests(unittest.TestCase):
             "/13f/dashboard.css": (b":root", "text/css", None),
             # A proxy that strips the prefix delivers these; they keep working.
             "/": (DOCTYPE, html, "dashboard.html"),
+            "/map": (DOCTYPE, html, "dashboard.html"),
             "/about": (DOCTYPE, html, "dashboard.html"),
             "/movers": (DOCTYPE, html, "dashboard.html"),
             "/dashboard/movers": (DOCTYPE, html, "dashboard.html"),

@@ -1,6 +1,6 @@
 # 13F Dashboard
 
-A small, read-only web page over multi-quarter SEC Form 13F data. It turns every `*_form13f.zip` archive in this directory into canonical quarterly manager snapshots and lists securities in three views — Top Holdings, Fresh Initiations, Top Movers — plus an About page. Python standard library only; no build step, no npm.
+A small, read-only web page over multi-quarter SEC Form 13F data. It turns every `*_form13f.zip` archive in this directory into canonical quarterly manager snapshots and lists securities in three lists — Top Holdings, Fresh Initiations, Top Movers — and one chart, Map, plus an About page. Python standard library only; no build step, no npm.
 
 ## Run it
 
@@ -15,15 +15,15 @@ make filings
 python3 server.py
 ```
 
-Building `data/13f.sqlite` can take several minutes. On startup the server rebuilds when archive contents, ticker mappings, the market-cap snapshot, the sector snapshot, the featured-managers file, or the schema changes.
+Building `data/13f.sqlite` can take several minutes. On startup the server rebuilds when archive contents, ticker mappings, the market-cap snapshot, the sector snapshot, the featured-managers file, the CUSIP successor map, or the schema changes.
 
-By default it binds only to `127.0.0.1` on port `8013`. Open <http://127.0.0.1:8013/> — the root is Top Holdings; `/initiations`, `/movers`, and `/about` are the other pages. To use it from another device on a trusted network, opt in with that machine's LAN address:
+By default it binds only to `127.0.0.1` on port `8013`. Open <http://127.0.0.1:8013/> — the root is Top Holdings; `/initiations`, `/movers`, `/map`, and `/about` are the other pages. To use it from another device on a trusted network, opt in with that machine's LAN address:
 
 ```bash
 python3 server.py --host 192.168.x.x
 ```
 
-Non-loopback binding prints a warning. Asset URLs in the served page carry a content hash (`/dashboard.css?v=…`), so a new deployment never shows a stale stylesheet from a browser or proxy cache; exact current fingerprints are cached immutably, while bare or stale asset URLs revalidate. The HTTP server exposes exactly three static assets (`dashboard.html`, `dashboard.js`, `dashboard.css`), the four page routes and their three legacy aliases (`/dashboard`, `/dashboard/initiations`, `/dashboard/movers`), and two JSON endpoints (`/api/meta`, `/api/dashboard`). Everything else — including trailing-slash variants such as `/about/` — is a 404. Source archives, scripts, caches, and the SQLite database are never served.
+Non-loopback binding prints a warning. Asset URLs in the served page carry a content hash (`/dashboard.css?v=…`), so a new deployment never shows a stale stylesheet from a browser or proxy cache; exact current fingerprints are cached immutably, while bare or stale asset URLs revalidate. The HTTP server exposes exactly three static assets (`dashboard.html`, `dashboard.js`, `dashboard.css`), the five page routes and their three legacy aliases (`/dashboard`, `/dashboard/initiations`, `/dashboard/movers`), and three JSON endpoints (`/api/meta`, `/api/dashboard`, `/api/map`). Everything else — including trailing-slash variants such as `/about/` — is a 404. Source archives, scripts, caches, and the SQLite database are never served.
 
 Use `--port` to choose another port and `--no-build` to require an already-current database. Two more flags exist for hosting the page behind a reverse proxy — `--base-path /13f` (or `BASE_PATH=/13f`) serves everything under a URL prefix, and `--trust-database` (or `TRUST_DATABASE=1`) starts from a database built elsewhere without re-hashing the source archives; see [Deploying with Docker](#deploying-with-docker). Rebuild manually after changing the archives:
 
@@ -35,18 +35,32 @@ python3 build_database.py --force
 
 The header on each data view shows the holdings date returned with the rows. This is the quarter end. Prices have a separate refresh schedule.
 
-The page is deliberately minimal: a single centered list of securities with a plain-text header row (Ticker, Name, the view's metric, Price, Day, YTD, Sector) whose labels sort the list, and no filters, search, charts, or fund metadata. Every row links its ticker and name to Yahoo Finance. On phones (under 640px wide) the same list is laid out as a native-feeling list rather than a squeezed table: the logo line and a sideways-scrolling tab row of the four views stay pinned at the top as a sticky header, the Movers toggles and the sort links each take one 44px-tall row (the sort row scrolls sideways instead of wrapping — `Sort  Ticker  Avg Weight ↓  Name  Sector  Price  Day  YTD`, in the order the values appear in a row, the active link underlined with its arrow and scrolled into view when it would otherwise sit off-screen), and each row takes three lines: the bold ticker with its ▲/▼ direction glyph (an unchanged security shows no glyph) and the bold metric on the right, then the name and sector in taupe, then the price and the day (`today`) and YTD (`YTD`) changes, or three taupe dashes when the security is unpriced. Every tab, toggle, sort link, pager link and row link is at least 44px tall, and the page never scrolls sideways. The header nav has four links:
+The page is deliberately minimal: a single centered list of securities with a plain-text header row (Ticker, Name, the view's metric, Price, Day, YTD, Sector) whose labels sort the list, and no filters, search, or fund metadata. The one chart has its own page, [Map](#map). Every row links its ticker and name to Yahoo Finance. On phones (under 640px wide) the same list is laid out as a native-feeling list rather than a squeezed table: the logo line and a sideways-scrolling tab row of the five pages stay pinned at the top as a sticky header, the Movers toggles and the sort links each take one 44px-tall row (the sort row scrolls sideways instead of wrapping — `Sort  Ticker  Avg Weight ↓  Name  Sector  Price  Day  YTD`, in the order the values appear in a row, the active link underlined with its arrow and scrolled into view when it would otherwise sit off-screen), and each row takes three lines: the bold ticker with its ▲/▼ direction glyph (an unchanged security shows no glyph) and the bold metric on the right, then the name and sector in taupe, then the price and the day (`today`) and YTD (`YTD`) changes, or three taupe dashes when the security is unpriced. Every tab, toggle, sort link, pager link and row link is at least 44px tall, and the page never scrolls sideways. The header nav has five links:
 
 - **Top Holdings** (`/`) — every security held by at least one manager in the latest quarter, ordered by average portfolio weight.
 - **Fresh Initiations** (`/initiations`) — securities that gained first-time holders versus the prior quarter.
 - **Top Movers** (`/movers`) — change in average weight over 1Q–4Q, with a Gainers | Losers switch and a timeframe toggle (`?horizon=2&side=losers`).
+- **Map** (`/map`) — the 40 largest holdings plotted by how many managers hold them and how large the positions are; see [Map](#map).
 - **About** (`/about`) — a static explanation of Form 13F, the three metrics, the data sources, and the snapshot caveats. It carries no query state. Three numbers come from `/api/meta` (number of quarters, the span of period labels formatted as `31 Mar 2023 to 31 Mar 2026`, and the latest quarter's manager count rounded to the nearest hundred) and show `—` until the response arrives or if it fails; a short Build value identifies the fingerprinted dashboard script.
 
-The pre-landing-page URLs `/dashboard`, `/dashboard/initiations`, and `/dashboard/movers` still serve the same views so old links keep working; the page rewrites them to the canonical path on load and never emits them. The page reads one data endpoint, `/api/dashboard`; the About page reads `/api/meta` once.
+The pre-landing-page URLs `/dashboard`, `/dashboard/initiations`, and `/dashboard/movers` still serve the same views so old links keep working; the page rewrites them to the canonical path on load and never emits them. The lists read `/api/dashboard`, the Map reads `/api/map`, and the About page reads `/api/meta` once.
+
+### Map
+
+Avg Weight is exactly the share of managers holding a security times the average position among those holders. The Map plots the two parts for the 40 largest holdings that have a ticker, so two securities with the same Avg Weight can be told apart: one held widely in small positions, the other narrowly in large ones. The horizontal axis is the share of the weight universe holding the security; the vertical axis (logarithmic) is the average weight among holders; the curves join points of equal Avg Weight.
+
+Each dot has a trail from its place in the comparison quarter (`?horizon=1`, `2`, `3`, or `all` for the oldest quarter; four quarters back by default). A filled blue dot gained weight and a hollow rust dot lost weight. Selecting a security, by its dot or its ticker in the table (`?ticker=XOM`), draws its path through every quarter; without a selection the biggest change is shown. The sentence above the plot and the table below it split the change in Avg Weight into two parts that add up exactly:
+
+- **From holders** — the change in the share of managers holding it × the average of the two position sizes.
+- **From position size** — the change in the average position × the average of the two holder shares. Share prices move this as well as buying and selling do.
+
+A security that fewer than 0.1% of managers held in the comparison quarter, such as one that has since gone public, has no trail and counts as zero there, with its whole change under From holders. The table carries every value in the plot, eight rows at first and all 40 on request.
+
+`/api/map` takes no parameters and returns the reporting periods, oldest first, with their universe sizes, and for each security one `[share of managers holding %, Avg Weight %]` pair per period, or `null` where nobody in the universe held it.
 
 ### Unmapped securities
 
-By default the list contains only securities that have a ticker. Rows whose `securities.ticker` is blank — a CUSIP that neither the exact OpenFIGI lookup nor the SEC issuer-name match resolved — are dropped in all three views before sorting, paging, and counting, so `count` reflects the filtered list (Movers evaluates the P−k side first and drops an unmapped security only afterwards). Append `?unmapped=include` to any view URL to show them; they render with an em dash in the Ticker column and their SEC issuer name. The switch travels with view, sort, and page changes, is omitted from the URL at the default, and has no visible control. `/api/dashboard` takes the same `unmapped` ∈ `exclude`, `include` parameter (default `exclude`), echoes the effective value, and answers 400 to anything else.
+By default the list contains only securities that have a ticker. Rows whose `securities.ticker` is blank — a CUSIP that neither the exact OpenFIGI lookup nor the SEC issuer-name match resolved — are dropped in all three lists before sorting, paging, and counting, so `count` reflects the filtered list (Movers evaluates the P−k side first and drops an unmapped security only afterwards). The Map never includes them. Append `?unmapped=include` to any list URL to show them; they render with an em dash in the Ticker column and their SEC issuer name. The switch travels with view, sort, and page changes, is omitted from the URL at the default, and has no visible control. `/api/dashboard` takes the same `unmapped` ∈ `exclude`, `include` parameter (default `exclude`), echoes the effective value, and answers 400 to anything else.
 
 ### Metric definitions
 
@@ -114,7 +128,7 @@ The two scripts are mounted from that directory, so copy them again whenever `SC
 
 ## Data sources and refresh
 
-Everything under `data/` is derived from, or cached for, the archives. Four inputs, four refresh paths:
+Everything under `data/` is derived from, or cached for, the archives. Five inputs, five refresh paths:
 
 **Filings → `data/13f.sqlite`.** `make filings` obtains the SEC’s `*_form13f.zip` bulk datasets as described in [Automatic filing updates](#automatic-filing-updates). `python3 server.py` builds the database on first run and rebuilds whenever an archive or any JSON input below changes (identity is a content hash, not a timestamp); `python3 build_database.py --force` rebuilds on demand (roughly ten minutes, about 1 GB of RAM). Besides the dashboard rollups the build still materializes older per-security and per-manager change rollups and honours `data/starred_funds.json` (every listed CIK must exist in the archives or the build fails); the dashboard reads neither, and they are left in place because removing them is a schema bump and a full rebuild.
 
@@ -141,6 +155,14 @@ python3 enrich_tickers.py --limit 250 --update-db
 
 The enrichment prefers exact CUSIP mappings from OpenFIGI, then uses the official SEC company-ticker file only when issuer matching is uniquely resolvable. Verified exceptional mappings live in the cache's provenance-bearing `manual_overrides` object without erasing automated lookup diagnostics. Ambiguous or missing mappings remain blank (and therefore hidden from the dashboard by default), existing database tickers are not overwritten, and progress is cached atomically so later runs resume safely. Preview candidates without network access or writes with `--dry-run`. Set `OPENFIGI_API_KEY` for usable rate limits and `SEC_USER_AGENT` for the SEC file.
 
+**CUSIP changes → `data/cusip_successors.json`.** An issuer gets a new CUSIP when it changes its name, moves its legal home, forms a holding company, or reverse-splits its stock. Without a mapping the old and new numbers are two securities, and the change looks like a mass exit from one and a mass initiation of the other. This reviewed file maps each replaced CUSIP to its current one; the build loads both under the current CUSIP and fails if the file is missing or malformed. After each new quarter, list the changes the file does not cover yet:
+
+```bash
+make cusip-changes                  # read-only, no network; about a second
+```
+
+The finder compares managers' holdings between adjacent quarters: filers that dropped one CUSIP and picked up another in the same quarter, with share counts that moved by one common ratio. It only proposes pairs. Check each against a company or SEC notice, then add it to `successors` (same issuer and share class) or `not_successors` (mergers, spin-offs, split-offs, and other look-alikes, with the reason), and rebuild. Changes held by fewer than 20 managers are not reported unless `--min-managers` is lowered.
+
 Ticker enrichment, the screener refresh, the price refresh, and the outbound Yahoo Finance links require internet access. Browsing the existing local snapshot does not.
 
 ## Deploying with Docker
@@ -152,7 +174,7 @@ The repository ships a `Dockerfile`, a `.dockerignore`, and a `docker-compose.ym
 Build on a machine that has the archives, then ship the `data/` directory (about 2.1 GB, most of it `13f.sqlite`):
 
 - `13f.sqlite` — the main database from `python3 build_database.py --force`. Required.
-- `cusip_tickers.json`, `market_caps.json`, `sectors.json`, `starred_funds.json` — the build inputs. Keep them next to the database so a `make signals` or a rebuild inside the container sees the same mappings; `starred_funds.json` is bundled, the others come from `enrich_tickers.py` and `refresh_market_caps.py`.
+- `cusip_tickers.json`, `market_caps.json`, `sectors.json`, `starred_funds.json`, `cusip_successors.json` — the build inputs. Keep them next to the database so a `make signals` or a rebuild inside the container sees the same mappings; `starred_funds.json` and `cusip_successors.json` are bundled, the others come from `enrich_tickers.py` and `refresh_market_caps.py`.
 - `prices.sqlite` — from `make signals`. Optional, but without it — or if uid 1000 cannot read it — every Price / Day / YTD cell is `—`; the server then logs `NOTICE: price columns will show '—': <reason>` at startup (`docker compose logs 13f`). The same refresh also leaves a `fund_signals.sqlite` the dashboard never reads; shipping it is harmless.
 - `company_tickers_exchange.json` — the SEC ticker file cached by `enrich_tickers.py`. Optional.
 
@@ -180,7 +202,7 @@ The container prints the non-loopback warning because it binds `0.0.0.0` — tha
 
 The entrypoint is `python3 server.py --host 0.0.0.0 --port 8080`; everything else comes from the environment (each variable has a matching CLI flag for running outside Docker):
 
-- `BASE_PATH` / `--base-path` — the public URL prefix, e.g. `/13f` (default empty, i.e. served at `/`). Must start with `/`, no trailing slash. The server accepts requests both with and without the prefix, rewrites root-absolute `href`/`src` attributes in `dashboard.html` to carry it, and `dashboard.js` derives it from its own `<script src>` at load time, so `/api/...` fetches and the routes (`/13f/`, `/13f/initiations`, `/13f/movers`, `/13f/about`) follow it.
+- `BASE_PATH` / `--base-path` — the public URL prefix, e.g. `/13f` (default empty, i.e. served at `/`). Must start with `/`, no trailing slash. The server accepts requests both with and without the prefix, rewrites root-absolute `href`/`src` attributes in `dashboard.html` to carry it, and `dashboard.js` derives it from its own `<script src>` at load time, so `/api/...` fetches and the routes (`/13f/`, `/13f/initiations`, `/13f/movers`, `/13f/map`, `/13f/about`) follow it.
 - `TRUST_DATABASE` / `--trust-database` (`1`, `true`, or `yes`) — start from an existing `data/13f.sqlite` and check only that its `schema_version` matches; skip hashing the source archives and JSON inputs. Implies `--no-build`; the container never builds in this mode. This is what the compose file uses, because the archives are not shipped.
 - `ARCHIVE_DIR` — where `server.py` and `build_database.py --source-dir` look for `*_form13f.zip` (default: the application directory). Only needed when the container should verify or rebuild the database itself.
 
@@ -203,7 +225,7 @@ Run the complete release gate with:
 make verify
 ```
 
-This compiles the Python sources, checks `dashboard.js` with Node, audits `dashboard.html` (no inline scripts, no duplicate IDs, only the allowlisted assets, every required element ID present), runs the standard-library unit and HTTP integration suite, proves that the production database is fresh and internally consistent, exercises both API endpoints with response-time budgets, and completes a direct headless-Chromium walkthrough. The browser gate covers the three data views, sorting and paging, stale-response races, loading/error/retry semantics, About metadata deduplication and build fingerprint, AA text contrast, visible keyboard focus, and phone layouts at 375×812 and 360×740. It asserts no horizontal overflow, correct sticky/single-line/three-line layout, and at least 44px hit targets. Its JSON report and desktop/mobile screenshots are written to `artifacts/`.
+This compiles the Python sources, checks `dashboard.js` with Node, audits `dashboard.html` (no inline scripts, no duplicate IDs, only the allowlisted assets, every required element ID present), runs the standard-library unit and HTTP integration suite, proves that the production database is fresh and internally consistent, exercises the three API endpoints with response-time budgets, and completes a direct headless-Chromium walkthrough. The browser gate covers the three lists, the Map (selection, timeframes, table and phone layout), sorting and paging, stale-response races, loading/error/retry semantics, About metadata deduplication and build fingerprint, AA text contrast, visible keyboard focus, and phone layouts at 375×812 and 360×740. It asserts no horizontal overflow, correct sticky/single-line/three-line layout, and at least 44px hit targets. Its JSON report and desktop/mobile screenshots are written to `artifacts/`.
 
 For a fast deterministic check that never reads, builds, or requires the full production database or Chromium, use:
 
@@ -226,7 +248,7 @@ Set `CHROMIUM` or pass `--chromium /path/to/chromium` when the executable is not
 
 ## Snapshot and disclosure policy
 
-- CIKs are normalized to ten digits and CUSIPs to uppercase before matching.
+- CIKs are normalized to ten digits and CUSIPs to uppercase before matching. A replaced CUSIP is loaded under the issuer's current one, per the reviewed `data/cusip_successors.json`; a manager that reports both has the rows added together.
 - For each manager and report period, the latest original or `RESTATEMENT` is the base; later `NEW HOLDINGS` amendments supplement that base. Amendments and restatements replace the originals; the dashboard never double-counts a manager-quarter.
 - Every effective filing part is reconciled against available SEC summary entry and value totals. A mismatch stays in the database but is downgraded to partial and excluded from the weight universe and from every comparison.
 - Notice reports, combination reports, confidential omissions, summary discrepancies, and unknown amendment chains are kept but marked non-comparable, so they never feed Avg Weight, New Holders, or Weight Change.

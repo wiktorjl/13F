@@ -28,7 +28,8 @@ TICKER_MAP = ROOT / "data" / "cusip_tickers.json"
 MARKET_CAPS = ROOT / "data" / "market_caps.json"
 STARRED_FUNDS = ROOT / "data" / "starred_funds.json"
 SECTORS = ROOT / "data" / "sectors.json"
-SCHEMA_VERSION = "10"
+CUSIP_SUCCESSORS = ROOT / "data" / "cusip_successors.json"
+SCHEMA_VERSION = "11"
 
 SCHEMA = """
 PRAGMA journal_mode=OFF;
@@ -132,6 +133,10 @@ CREATE TABLE security_weight_stats (
   avg_weight REAL NOT NULL CHECK (avg_weight >= 0),
   new_holder_count INTEGER NOT NULL CHECK (new_holder_count >= 0),
   PRIMARY KEY (period_id, security_id)
+) WITHOUT ROWID;
+-- Replaced CUSIPs whose rows were loaded under the current CUSIP (data/cusip_successors.json).
+CREATE TABLE cusip_successors (
+  old_cusip TEXT PRIMARY KEY, cusip TEXT NOT NULL CHECK (cusip<>old_cusip)
 ) WITHOUT ROWID;
 CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 """
@@ -349,6 +354,41 @@ def load_starred_funds(path: Path = STARRED_FUNDS) -> dict:
         raise ValueError(f"Invalid starred-fund watchlist: {path}") from exc
 
 
+def load_cusip_successors(path: Path = CUSIP_SUCCESSORS) -> tuple[dict[str, str], str]:
+    """Reviewed CUSIP changes as {old CUSIP: current CUSIP}, with chains followed to the end.
+
+    The file is required: without it a renamed or reorganized issuer silently splits into
+    two securities, which shows up as a false top mover and thousands of false new holders.
+    """
+    try:
+        raw = path.read_bytes()
+        direct = {}
+        for old, entry in json.loads(raw)["successors"].items():
+            for cusip in (old, entry["cusip"]):
+                if len(cusip) != 9 or not cusip.isalnum() or cusip != cusip.upper():
+                    raise ValueError(f"invalid CUSIP {cusip!r}")
+            direct[old] = entry["cusip"]
+        resolved = {}
+        for old in direct:
+            seen, current = {old}, direct[old]
+            while current in direct:
+                if current in seen:
+                    raise ValueError(f"circular CUSIP succession at {current}")
+                seen.add(current)
+                current = direct[current]
+            if current == old:
+                raise ValueError(f"circular CUSIP succession at {old}")
+            resolved[old] = current
+        return resolved, hashlib.sha256(raw).hexdigest()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ValueError(f"Invalid CUSIP successor map: {path}") from exc
+
+
+def ticker_for(cusip: str, tickers: dict[str, str], predecessors: dict[str, list[str]]) -> str:
+    """Ticker of a current CUSIP, falling back to the CUSIPs it replaced."""
+    return next((tickers[c] for c in (cusip, *predecessors.get(cusip, ())) if tickers.get(c)), "")
+
+
 def member(zf: zipfile.ZipFile, basename: str) -> str:
     wanted = basename.upper()
     try:
@@ -508,7 +548,7 @@ def optional_file_sha256(path: Path) -> str:
 
 def assert_inputs_unchanged(archives: list[dict], ticker_map_sha256: str,
                             market_cap_sha256: str, watchlist_sha256: str,
-                            sector_sha256: str) -> None:
+                            sector_sha256: str, successors_sha256: str) -> None:
     for archive in archives:
         if file_identity(archive["path"]) != archive["file_identity"]:
             raise ValueError(f"Source archive changed during build: {archive['path']}")
@@ -519,6 +559,7 @@ def assert_inputs_unchanged(archives: list[dict], ticker_map_sha256: str,
         (MARKET_CAPS, market_cap_sha256, "Market-cap snapshot"),
         (STARRED_FUNDS, watchlist_sha256, "Starred-fund watchlist"),
         (SECTORS, sector_sha256, "Sector snapshot"),
+        (CUSIP_SUCCESSORS, successors_sha256, "CUSIP successor map"),
     )
     for path, expected, label in snapshots:
         if optional_file_sha256(path) != expected:
@@ -626,6 +667,10 @@ def validate_database(con: sqlite3.Connection, expected_period_count: int) -> No
           WHERE q.id IS NULL OR sec.id IS NULL""", 0),
         "orphan period stats": ("""SELECT count(*) FROM period_stats s
           LEFT JOIN periods q ON q.id=s.period_id WHERE q.id IS NULL""", 0),
+        "securities under a replaced CUSIP": (
+            "SELECT count(*) FROM securities WHERE cusip IN (SELECT old_cusip FROM cusip_successors)", 0),
+        "unresolved CUSIP successions": ("""SELECT count(*) FROM cusip_successors a
+          JOIN cusip_successors b ON b.old_cusip=a.cusip""", 0),
         "invalid manager flags": ("SELECT count(*) FROM managers WHERE starred NOT IN (0,1)", 0),
         "invalid manager-period fields": ("""SELECT count(*) FROM manager_periods
           WHERE coverage_status NOT IN ('COMPLETE','PARTIAL','INFERRED','NOTICE')
@@ -897,7 +942,7 @@ def paths_alias(left: Path, right: Path) -> bool:
 
 
 def validate_build_destination(sources: list[Path], destination: Path) -> None:
-    protected_inputs = [*sources, TICKER_MAP, MARKET_CAPS, STARRED_FUNDS, SECTORS]
+    protected_inputs = [*sources, TICKER_MAP, MARKET_CAPS, STARRED_FUNDS, SECTORS, CUSIP_SUCCESSORS]
     lock_path = destination.with_name(f".{destination.name}.build.lock")
     if paths_alias(destination, lock_path):
         raise SystemExit("Database output and its build lock must be different paths")
@@ -921,6 +966,10 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
     market_cap_snapshot = load_market_cap_snapshot()
     starred_funds = load_starred_funds()
     sector_snapshot = load_sector_snapshot()
+    successors, successors_sha256 = load_cusip_successors()
+    predecessors: dict[str, list[str]] = defaultdict(list)
+    for old_cusip, current_cusip in successors.items():
+        predecessors[current_cusip].append(old_cusip)
     con.executescript(SCHEMA)
     con.executemany(
         "INSERT INTO market_caps(ticker,market_cap) VALUES (?,?)",
@@ -995,24 +1044,27 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
                 quality = accession_quality[accession]
                 quality["observed_entry_count"] += 1
                 quality["observed_value"] += position_value
-                cusip = row["CUSIP"].strip().upper()
-                if not cusip:
+                reported_cusip = row["CUSIP"].strip().upper()
+                if not reported_cusip:
                     raise ValueError(f"{path} contains an effective holding without a CUSIP")
+                # A replaced CUSIP is the same security: a manager reporting both has the rows summed.
+                cusip = successors.get(reported_cusip, reported_cusip)
                 if cusip not in security_ids:
                     security_id = next_security_id
                     security_ids[cusip] = security_id
                     next_security_id += 1
                     con.execute("INSERT INTO securities VALUES (?,?,?,?,?,?)", (
                         security_id, cusip, row["NAMEOFISSUER"], row["TITLEOFCLASS"], row["FIGI"],
-                        ticker_map.get(cusip, ""),
+                        ticker_for(cusip, ticker_map, predecessors),
                     ))
                 else:
                     security_id = security_ids[cusip]
-                    if cusip not in archive_seen:
+                    # Late filers still use the old CUSIP and name; describe it by the current one.
+                    if cusip not in archive_seen and reported_cusip == cusip:
                         con.execute("UPDATE securities SET issuer=?,class=?,figi=? WHERE id=?", (
                             row["NAMEOFISSUER"], row["TITLEOFCLASS"], row["FIGI"], security_id,
                         ))
-                archive_seen.add(cusip)
+                archive_seen.add(reported_cusip)
                 option = row["PUTCALL"].strip().upper()
                 position_type = 1 if option == "PUT" else 2 if option == "CALL" else 0
                 unit = row["SSHPRNAMTTYPE"].strip().upper()
@@ -1162,6 +1214,8 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
                    separators=(",", ":"), sort_keys=True),
     ))
     con.execute("INSERT INTO metadata VALUES ('ticker_map_sha256',?)", (ticker_map_sha256,))
+    con.execute("INSERT INTO metadata VALUES ('cusip_successors_sha256',?)", (successors_sha256,))
+    con.executemany("INSERT INTO cusip_successors VALUES (?,?)", sorted(successors.items()))
     con.execute("INSERT INTO metadata VALUES ('built_at',?)",
                 (datetime.now(timezone.utc).isoformat(),))
     for key in ("source", "source_page", "retrieved_at", "currency", "sha256"):
@@ -1215,7 +1269,7 @@ def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
     con.commit()
     validate_database(con, len(ordered_periods))
     assert_inputs_unchanged(archives, ticker_map_sha256, market_cap_snapshot["sha256"],
-                            starred_funds["sha256"], sector_snapshot["sha256"])
+                            starred_funds["sha256"], sector_snapshot["sha256"], successors_sha256)
     return len(archives)
 
 

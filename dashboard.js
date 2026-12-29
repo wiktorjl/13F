@@ -12,7 +12,7 @@ const BASE_PATH = new URL(document.currentScript?.src ?? '/', location.href).pat
 const BUILD_VERSION = new URL(document.currentScript?.src ?? '/', location.href).searchParams.get('v') || '';
 // The dashboard is the landing page: holdings at the root, the other views one segment below it. The root
 // view's URL is BASE_PATH + '/' ('/' when unprefixed). About is a static page: it carries no query state.
-const VIEW_ROUTES = {holdings: '', initiations: '/initiations', movers: '/movers', about: '/about'};
+const VIEW_ROUTES = {holdings: '', initiations: '/initiations', movers: '/movers', map: '/map', about: '/about'};
 // Pre-landing-page URLs still resolve (the server serves them too) but are never emitted.
 const LEGACY_ROUTE_VIEWS = {'/dashboard': 'holdings', '/dashboard/initiations': 'initiations', '/dashboard/movers': 'movers'};
 const ROUTE_VIEWS = {
@@ -22,7 +22,7 @@ const ROUTE_VIEWS = {
 const VIEW_PATHS = Object.fromEntries(Object.entries(VIEW_ROUTES).map(([view, path]) => [view, BASE_PATH + (path || '/')]));
 // Securities without a ticker are hidden unless the URL says ?unmapped=include (a documented switch, no control).
 const UNMAPPED_VALUES = new Set(['exclude', 'include']);
-const VIEW_TITLES = {holdings: 'Top Holdings', initiations: 'Fresh Initiations', movers: 'Top Movers', about: 'About'};
+const VIEW_TITLES = {holdings: 'Top Holdings', initiations: 'Fresh Initiations', movers: 'Top Movers', map: 'Map', about: 'About'};
 const SIDES = new Set(['gainers', 'losers']);
 // Sort column -> the direction selected when the column is first clicked. The metric column starts at the view's
 // own default (viewDirection), which is also the direction the URL and the API assume when none is given.
@@ -48,7 +48,7 @@ const NAME_TOKENS = new Map([
 
 // `meta` caches the one /api/meta response the About page needs; `metaRequest` also shares an in-flight request
 // when someone leaves and re-enters About before that response arrives.
-const state = {view: 'holdings', horizon: 1, side: 'gainers', sort: 'metric', direction: 'desc', page: 1, unmapped: 'exclude', count: 0, requestId: 0, meta: null, metaRequest: null};
+const state = {view: 'holdings', horizon: 1, side: 'gainers', sort: 'metric', direction: 'desc', page: 1, unmapped: 'exclude', count: 0, requestId: 0, meta: null, metaRequest: null, ticker: '', map: null, mapHover: '', mapAll: false};
 
 const fmtInt = new Intl.NumberFormat('en-US', {maximumFractionDigits: 0});
 const MONTHS = new Map([
@@ -188,11 +188,19 @@ function viewFromPath(pathname) {
 
 // The About page has no query state: whatever the URL carries is ignored and never re-emitted.
 const ABOUT_ROUTE = {view: 'about', horizon: 1, side: 'gainers', sort: 'metric', direction: 'desc', page: 1, unmapped: 'exclude'};
+// The map's own query state: the comparison quarter (1-4 back, or the first one) and the selected ticker.
+const MAP_HORIZON = 4;
+const mapRoute = (horizon = MAP_HORIZON, ticker = '') => ({...ABOUT_ROUTE, view: 'map', horizon, ticker});
 
 function routeFromUrl(url = new URL(location.href)) {
   const view = viewFromPath(url.pathname);
   if (view === 'about') return {...ABOUT_ROUTE};
   const params = url.searchParams;
+  if (view === 'map') {
+    const ticker = (params.get('ticker') ?? '').toUpperCase();
+    return mapRoute(params.get('horizon') === 'all' ? 'all' : boundedInt(params.get('horizon'), 1, 4, MAP_HORIZON),
+      /^[A-Z0-9./-]{1,16}$/.test(ticker) ? ticker : '');
+  }
   const movers = view === 'movers';
   const route = {
     view,
@@ -210,6 +218,11 @@ function routeFromUrl(url = new URL(location.href)) {
 function routeUrl(route) {
   if (route.view === 'about') return VIEW_PATHS.about;
   const params = new URLSearchParams();
+  if (route.view === 'map') {
+    if (route.horizon !== MAP_HORIZON) params.set('horizon', String(route.horizon));
+    if (route.ticker) params.set('ticker', route.ticker);
+    return `${VIEW_PATHS.map}${params.size ? `?${params}` : ''}`;
+  }
   if (route.view === 'movers') {
     if (route.horizon !== 1) params.set('horizon', String(route.horizon));
     if (route.side !== 'gainers') params.set('side', route.side);
@@ -223,6 +236,7 @@ function routeUrl(route) {
 
 // A view's default route (first page, default sort) reached from the header links; only the unmapped switch travels.
 function viewRoute(view) {
+  if (view === 'map') return mapRoute();
   const route = {view, horizon: 1, side: 'gainers', sort: 'metric', page: 1, unmapped: state.unmapped};
   route.direction = viewDirection(route);
   return route;
@@ -252,16 +266,23 @@ function setActive(link, active) {
 
 function renderChrome() {
   const about = state.view === 'about';
+  const map = state.view === 'map';
   document.title = `13F Dashboard — ${VIEW_TITLES[state.view]}`;
   $('#dashLogo').href = routeUrl(viewRoute('holdings'));
   $$('#dashNav a').forEach(link => {
     setActive(link, link.dataset.view === state.view);
     link.href = routeUrl(viewRoute(link.dataset.view));
   });
-  // About replaces the table and everything around it; the table chrome comes back on the next view change.
+  revealInRow($('#dashNav'), $('#dashNav a.active'));
+  // About and the map replace the table and everything around it; the table chrome comes back on the next view change.
   $('#dashAbout').hidden = !about;
-  $('#dashTable').hidden = about;
-  if (about) {
+  $('#dashTable').hidden = about || map;
+  if (!map) $('#dashMap').hidden = true;
+  $$('#mapHorizon a').forEach(link => {
+    setActive(link, map && link.dataset.horizon === String(state.horizon));
+    link.href = routeUrl(mapRoute(link.dataset.horizon === 'all' ? 'all' : Number(link.dataset.horizon), map ? state.ticker : ''));
+  });
+  if (about || map) {
     $('#dashControls').hidden = true;
     $('#dashStatus').hidden = true;
     $('#dashPager').hidden = true;
@@ -299,22 +320,20 @@ function renderHead() {
     link.href = routeUrl(sortRoute(sort));
     cell.setAttribute('aria-sort', active ? (state.direction === 'asc' ? 'ascending' : 'descending') : 'none');
   });
-  revealActiveSort();
+  revealInRow($('#dashHead'), $('#dashHead .dash-sort.active')?.closest('[data-sort]'));
 }
 
-// On phones #dashHead is one sideways-scrolling line: bring the active sort link inside its side padding by
-// scrolling the row itself, never the document. Desktop's header does not scroll, so this is a no-op there.
-function revealActiveSort() {
-  const head = $('#dashHead');
-  const cell = $('[data-sort] .dash-sort.active', head)?.closest('[data-sort]');
-  if (!cell || head.scrollWidth <= head.clientWidth) return;
-  const style = getComputedStyle(head);
-  const headRect = head.getBoundingClientRect();
-  const rect = cell.getBoundingClientRect();
-  const right = headRect.right - parseFloat(style.paddingRight);
-  const left = headRect.left + parseFloat(style.paddingLeft);
-  if (rect.right > right) head.scrollLeft += Math.ceil(rect.right - right);
-  else if (rect.left < left) head.scrollLeft -= Math.ceil(left - rect.left);
+// On phones #dashHead and #dashNav are each one sideways-scrolling line: bring the active link inside the side
+// padding by scrolling the row itself, never the document. Desktop's rows do not scroll, so this is a no-op there.
+function revealInRow(row, link) {
+  if (!link || row.scrollWidth <= row.clientWidth) return;
+  const style = getComputedStyle(row);
+  const rowRect = row.getBoundingClientRect();
+  const rect = link.getBoundingClientRect();
+  const right = rowRect.right - parseFloat(style.paddingRight);
+  const left = rowRect.left + parseFloat(style.paddingLeft);
+  if (rect.right > right) row.scrollLeft += Math.ceil(rect.right - right);
+  else if (rect.left < left) row.scrollLeft -= Math.ceil(left - rect.left);
 }
 
 function setStatus(text, error = false) {
@@ -343,12 +362,16 @@ function renderPager() {
   setPagerLink($('#dashNext'), state.page < pages, state.page + 1);
 }
 
-function renderRows(data) {
-  const rows = Array.isArray(data.rows) ? data.rows : [];
+function showPeriod(data) {
   const period = $('#dashPeriod time');
   period.dateTime = data.period_date;
   period.textContent = fmtPeriod(data.period);
   $('#dashPeriod').hidden = false;
+}
+
+function renderRows(data) {
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  showPeriod(data);
   if (state.meta && state.meta.latest_period !== data.period) state.meta = null;
   state.count = Math.max(0, Math.trunc(toNumber(data.count) ?? 0));
   $('#dashRows').innerHTML = rows.map(row => rowHtml(row, state.view)).join('');
@@ -408,6 +431,11 @@ async function loadAbout() {
 async function load() {
   // Bumping the request id also drops any row response still in flight when About takes over.
   const requestId = ++state.requestId;
+  if (state.view === 'map') {
+    loadMap(requestId);
+    return;
+  }
+  state.map = null;
   $('#dashPeriod').hidden = true;
   if (state.view === 'about') {
     setBusy(false);
@@ -444,6 +472,286 @@ async function load() {
   renderRows(data);
 }
 
+// ---- Map: average weight split into its two factors ----
+// avg weight = share of managers holding x average weight among those holders, so a security's place says how it is
+// held and its trail says which factor moved. Colours come from CSS; every value is also in the table below the plot.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAP_ROWS = 8;
+// Below this share of managers (%), a comparison quarter counts as zero: one pre-IPO holder says nothing about position size.
+const MAP_MIN_START = 0.1;
+const POWERS_OF_TWO = Array.from({length: 14}, (_, index) => 2 ** (index - 7));
+let mapPoints = [];
+
+const fmtQuarter = (iso) => `Q${Math.ceil(Number(iso.slice(5, 7)) / 3)} ${iso.slice(0, 4)}`;
+const fmtPoints = (value) => {
+  const rounded = roundTo(value, 2);
+  return `${signOf(rounded)}${Math.abs(rounded).toFixed(2)}`;
+};
+// {holders: % of managers, weight: avg weight %, size: avg weight % among holders}
+const mapValue = (pair) => pair && pair[0] > 0 && pair[1] > 0
+  ? {holders: pair[0], weight: pair[1], size: 100 * pair[1] / pair[0]} : null;
+
+function mapStart() {
+  const last = state.map.periods.length - 1;
+  return state.horizon === 'all' ? 0 : Math.max(0, last - state.horizon);
+}
+
+// Each factor's effect is its own change times the average of the other factor, so the two add up exactly.
+function mapChange(row) {
+  const end = mapValue(row.series[row.series.length - 1]);
+  const reported = mapValue(row.series[mapStart()]);
+  const start = reported?.holders >= MAP_MIN_START ? reported : {holders: 0, weight: 0, size: end.size};
+  return {
+    row, start, end, change: end.weight - start.weight,
+    fromHolders: (end.holders - start.holders) * (end.size + start.size) / 200,
+    fromSize: (end.size - start.size) * (end.holders + start.holders) / 200
+  };
+}
+
+const biggestChange = (items) => [...items].sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+
+function svgElement(name, attributes, parent, text) {
+  const element = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  if (text != null) element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function htmlElement(name, className, text, parent) {
+  const element = document.createElement(name);
+  if (className) element.className = className;
+  if (text != null) element.textContent = text;
+  parent?.append(element);
+  return element;
+}
+
+function renderMap() {
+  const items = state.map.rows.map(mapChange);
+  // With nothing (or nothing on the map) selected, explain the biggest change.
+  const selected = items.find(item => item.row.ticker === state.ticker) ?? biggestChange(items)[0];
+  renderMapPlot(items, items.find(item => item.row.ticker === state.mapHover) ?? selected);
+  renderMapReadout(selected);
+  renderMapRows(items, selected);
+}
+
+function renderMapPlot(items, active) {
+  const svg = $('#mapSvg');
+  const width = $('#mapPlot').clientWidth;
+  if (!width) return;
+  const narrow = width < 560;
+  const height = narrow ? 430 : 500;
+  const box = {left: 36, right: width - 42, top: 26, bottom: height - 44};
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('height', height);
+  const holders = items.map(item => item.end.holders);
+  const sizes = items.map(item => item.end.size);
+  const xMin = Math.max(0, Math.min(...holders) - 4);
+  const xMax = Math.min(102, Math.max(...holders) + 4);
+  const yMin = Math.min(...sizes) / 2;
+  const yMax = Math.max(...sizes) * 1.25;
+  const x = (value) => box.left + (box.right - box.left) * (value - xMin) / (xMax - xMin);
+  const y = (value) => box.bottom - (box.bottom - box.top) * Math.log(value / yMin) / Math.log(yMax / yMin);
+  const clip = svgElement('clipPath', {id: 'mapClip'}, svg);
+  svgElement('rect', {x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top}, clip);
+
+  // Curves of equal average weight, labelled where they leave the plot.
+  for (const weight of POWERS_OF_TWO) {
+    const exit = 100 * weight / xMax;
+    if (exit <= yMin || exit >= yMax) continue;
+    const curve = Array.from({length: 61}, (_, step) => Math.max(0.5, xMin) + (xMax - Math.max(0.5, xMin)) * step / 60);
+    svgElement('polyline', {class: 'map-curve', 'clip-path': 'url(#mapClip)',
+      points: curve.map(value => `${x(value)},${y(100 * weight / value)}`).join(' ')}, svg);
+    svgElement('text', {x: box.right + 6, y: y(exit) + 4}, svg, `${weight}%`);
+  }
+  svgElement('text', {x: 0, y: 12}, svg, narrow ? 'Avg position ↑' : 'Average position among holders ↑');
+  svgElement('text', {x: width, y: 12, 'text-anchor': 'end'}, svg, 'Avg Weight, along each curve');
+  svgElement('text', {x: box.right, y: height - 4, 'text-anchor': 'end'}, svg, 'Share of managers holding it →');
+  svgElement('line', {class: 'map-axis', x1: box.left, x2: box.right, y1: box.bottom, y2: box.bottom}, svg);
+  for (let tick = narrow ? 10 : 0; tick <= 100; tick += narrow ? 20 : 10) {
+    if (tick >= xMin && tick <= xMax) svgElement('text', {x: x(tick), y: box.bottom + 18, 'text-anchor': 'middle'}, svg, `${tick}%`);
+  }
+  for (const tick of POWERS_OF_TWO) {
+    if (tick > yMin && tick < yMax) svgElement('text', {x: box.left - 8, y: y(tick) + 4, 'text-anchor': 'end'}, svg, `${tick}%`);
+  }
+
+  const side = (item) => item.change >= 0 ? 'up' : 'down';
+  mapPoints = items.map(item => ({item, x: x(item.end.holders), y: y(item.end.size)}));
+  for (const point of mapPoints) {
+    const {start} = point.item;
+    if (point.item === active || !start.weight) continue;
+    svgElement('line', {class: `map-trail ${side(point.item)}`, 'clip-path': 'url(#mapClip)',
+      x1: x(start.holders), y1: y(start.size), x2: point.x, y2: point.y}, svg);
+  }
+  // Up is a filled dot and down a hollow one, so the direction never depends on colour.
+  const dot = (point, radius) => {
+    svgElement('circle', {class: 'map-ring', cx: point.x, cy: point.y, r: radius + 1.5}, svg);
+    svgElement('circle', {class: `map-dot ${side(point.item)}`, 'data-ticker': point.item.row.ticker,
+      cx: point.x, cy: point.y, r: side(point.item) === 'up' ? radius : radius - 1}, svg);
+  };
+  const activePoint = mapPoints.find(point => point.item === active);
+  mapPoints.filter(point => point !== activePoint).forEach(point => dot(point, 5));
+
+  // Labels take the first free spot around their dot, largest holdings first; one that fits nowhere is left to the
+  // tooltip and the table.
+  const taken = mapPoints.map(point => [point.x - 6, point.y - 6, point.x + 6, point.y + 6]);
+  const place = (px, py, text, className, force = false) => {
+    const w = text.length * 8.6;
+    for (const [dx, dy] of [[9, 4], [-9 - w, 4], [-w / 2, -9], [-w / 2, 18], [6, -8], [6, 16], [-6 - w, -8], [-6 - w, 16]]) {
+      const spot = [px + dx, py + dy - 10, px + dx + w, py + dy + 2];
+      const free = spot[0] >= box.left - 2 && spot[2] <= box.right + 4 && spot[1] >= box.top - 4 && spot[3] <= box.bottom
+        && !taken.some(other => spot[0] < other[2] && spot[2] > other[0] && spot[1] < other[3] && spot[3] > other[1]);
+      if (!free) continue;
+      taken.push(spot);
+      const left = dx < 0 && dy === 4 || dx === -6 - w;
+      svgElement('text', {class: className, y: py + dy, x: left ? spot[2] : dx === -w / 2 ? px : spot[0],
+        'text-anchor': left ? 'end' : dx === -w / 2 ? 'middle' : 'start'}, svg, text);
+      return;
+    }
+    if (force) svgElement('text', {class: className, x: px + 9, y: py - 9}, svg, text);
+  };
+
+  // The active security's whole path, quarter by quarter.
+  const path = active.row.series.map((pair, index) => ({index, value: mapValue(pair)}))
+    .filter(({value}) => value && value.holders >= xMin && value.size >= yMin && value.size <= yMax)
+    .map(({index, value}) => ({index, x: x(value.holders), y: y(value.size)}));
+  svgElement('polyline', {class: 'map-path', points: path.map(point => `${point.x},${point.y}`).join(' ')}, svg);
+  path.slice(0, -1).forEach((point, order) => svgElement('circle', {class: 'map-step', cx: point.x, cy: point.y,
+    r: order === 0 || point.index === mapStart() ? 4 : 2.5}, svg));
+  dot(activePoint, 7);
+  place(activePoint.x, activePoint.y, active.row.ticker, 'map-label active', true);
+  path.forEach(point => taken.push([point.x - 4, point.y - 4, point.x + 4, point.y + 4]));
+  const quarter = (point) => fmtQuarter(state.map.periods[point.index].period_date);
+  if (path.length > 1) place(path[0].x, path[0].y, quarter(path[0]), 'map-label', true);
+  const from = path.find((point, order) => order > 0 && order < path.length - 1 && point.index === mapStart());
+  if (from && Math.hypot(from.x - activePoint.x, from.y - activePoint.y) > 26) place(from.x, from.y, quarter(from), 'map-label');
+  for (const point of mapPoints) {
+    if (point !== activePoint) place(point.x, point.y, point.item.row.ticker, 'map-label');
+  }
+}
+
+function renderMapReadout({row, start, end, change, fromHolders, fromSize}) {
+  const readout = $('#mapReadout');
+  const from = fmtQuarter(state.map.periods[mapStart()].period_date);
+  readout.replaceChildren();
+  const lead = htmlElement('p', '', null, readout);
+  htmlElement('strong', '', displayName(row.name, row.issuer), lead);
+  lead.append(start.weight
+    ? `: average weight ${start.weight.toFixed(2)}% in ${from}, ${end.weight.toFixed(2)}% now. The ${fmtPoints(change)}pp change is ${fmtPoints(fromHolders)} from the number of holders and ${fmtPoints(fromSize)} from position size.`
+    : `: average weight ${end.weight.toFixed(2)}% now. Almost no managers held it in ${from}, so the change is all from the number of holders.`);
+  htmlElement('p', 'map-detail', `Held by ${start.weight ? `${start.holders.toFixed(1)}% → ` : ''}${end.holders.toFixed(1)}% of managers. Average position among holders ${start.weight ? `${start.size.toFixed(2)}% → ` : ''}${end.size.toFixed(2)}%.`, readout);
+}
+
+function renderMapRows(items, selected) {
+  const body = $('#mapRows');
+  const focused = document.activeElement?.closest?.('#mapRows a')?.dataset.ticker;
+  const ranked = biggestChange(items);
+  body.replaceChildren();
+  for (const item of state.mapAll ? ranked : ranked.slice(0, MAP_ROWS)) {
+    const {row} = item;
+    const line = htmlElement('tr', item === selected ? 'selected' : '', null, body);
+    const link = htmlElement('a', '', row.ticker, htmlElement('td', '', null, line));
+    link.href = routeUrl(mapRoute(state.horizon, row.ticker));
+    link.dataset.ticker = row.ticker;
+    if (item === selected) link.setAttribute('aria-current', 'true');
+    htmlElement('td', 'map-name', displayName(row.name, row.issuer), line);
+    htmlElement('td', '', `${item.end.weight.toFixed(2)}%`, line);
+    const change = htmlElement('td', 'map-change', null, line);
+    htmlElement('span', item.change >= 0 ? 'up' : 'down', item.change >= 0 ? '▲' : '▼', change).setAttribute('aria-hidden', 'true');
+    change.append(` ${fmtPoints(item.change)}`);
+    htmlElement('td', '', fmtPoints(item.fromHolders), line);
+    htmlElement('td', '', fmtPoints(item.fromSize), line);
+    if (focused === row.ticker) link.focus({preventScroll: true});
+  }
+  const more = $('#mapMore');
+  more.hidden = ranked.length <= MAP_ROWS;
+  more.textContent = state.mapAll ? `Show the ${MAP_ROWS} biggest changes` : `Show all ${ranked.length}`;
+  more.setAttribute('aria-expanded', String(state.mapAll));
+}
+
+// The dot nearest the pointer, within a finger's width.
+function mapPointAt(event) {
+  const frame = $('#mapSvg').getBoundingClientRect();
+  const distance = (point) => Math.hypot(point.x - (event.clientX - frame.left), point.y - (event.clientY - frame.top));
+  const nearest = mapPoints.reduce((best, point) => !best || distance(point) < distance(best) ? point : best, null);
+  return nearest && distance(nearest) <= 24 ? nearest : null;
+}
+
+function hoverMap(point) {
+  const ticker = point?.item.row.ticker ?? '';
+  if (ticker === state.mapHover) return;
+  state.mapHover = ticker;
+  renderMap();
+  const tip = $('#mapTip');
+  tip.hidden = !point;
+  if (!point) return;
+  const {row, end, change} = point.item;
+  tip.replaceChildren();
+  htmlElement('p', '', `${row.ticker} · ${displayName(row.name, row.issuer)}`, tip);
+  for (const [label, value] of [['Avg Weight', `${end.weight.toFixed(2)}%`], ['Change', `${fmtPoints(change)}pp`],
+    ['Managers holding', `${end.holders.toFixed(1)}%`], ['Avg position', `${end.size.toFixed(2)}%`]]) {
+    const line = htmlElement('div', '', label, tip);
+    htmlElement('strong', '', value, line);
+  }
+  const plot = $('#mapPlot');
+  const right = point.x + 16 + tip.offsetWidth <= plot.clientWidth;
+  tip.style.left = `${Math.max(0, right ? point.x + 16 : point.x - 16 - tip.offsetWidth)}px`;
+  tip.style.top = `${Math.max(0, Math.min(point.y + 14, plot.clientHeight - tip.offsetHeight))}px`;
+}
+
+function initMap() {
+  const svg = $('#mapSvg');
+  svg.addEventListener('pointermove', event => {
+    if (state.map && event.pointerType !== 'touch') hoverMap(mapPointAt(event));
+  });
+  svg.addEventListener('pointerleave', () => {
+    if (state.map) hoverMap(null);
+  });
+  svg.addEventListener('click', event => {
+    const point = state.map && mapPointAt(event);
+    if (point) navigate(mapRoute(state.horizon, point.item.row.ticker));
+  });
+  $('#mapMore').addEventListener('click', () => {
+    state.mapAll = !state.mapAll;
+    renderMap();
+  });
+  let width = 0;
+  new ResizeObserver(([entry]) => {
+    if (!state.map || entry.contentRect.width === width) return;
+    width = entry.contentRect.width;
+    renderMap();
+  }).observe($('#mapPlot'));
+}
+
+// One response covers every timeframe and selection, so only entering the view fetches.
+async function loadMap(requestId) {
+  if (!state.map) {
+    $('#dashPeriod').hidden = true;
+    $('#dashMap').hidden = true;
+    setStatus('Loading…');
+    let data;
+    try {
+      data = await api('/api/map');
+    } catch (_) {
+      if (requestId === state.requestId) setStatus('', true);
+      return;
+    }
+    if (requestId !== state.requestId) return;
+    if (!data.rows?.length) {
+      setStatus('No rows.');
+      return;
+    }
+    state.map = data;
+  }
+  state.mapHover = '';
+  $('#mapTip').hidden = true;
+  $('#dashStatus').hidden = true;
+  $('#dashMap').hidden = false;
+  showPeriod(state.map);
+  renderMap();
+}
+
 function navigate(route, push = true) {
   const pageChange = route.view === state.view && route.page !== state.page;
   Object.assign(state, route);
@@ -472,13 +780,14 @@ function handleClick(event) {
     navigate(routeFromUrl(new URL(link.href, location.href)));
     return;
   }
-  if (!link.matches('#dashLogo, #dashNav a, #dashSide a, #dashHorizon a, #dashHead a')) return;
+  if (!link.matches('#dashLogo, #dashNav a, #dashSide a, #dashHorizon a, #dashHead a, #mapHorizon a, #mapRows a')) return;
   event.preventDefault();
   navigate(routeFromUrl(new URL(link.href, location.href)));
 }
 
 function init() {
   $('#dashRows').tabIndex = -1;
+  initMap();
   document.addEventListener('click', handleClick);
   window.addEventListener('popstate', () => navigate(routeFromUrl(), false));
   const route = routeFromUrl();

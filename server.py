@@ -29,8 +29,9 @@ MARKET_CAPS = ROOT / "data" / "market_caps.json"
 STARRED_FUNDS = ROOT / "data" / "starred_funds.json"
 TICKER_MAP = ROOT / "data" / "cusip_tickers.json"
 SECTORS = ROOT / "data" / "sectors.json"
+CUSIP_SUCCESSORS = ROOT / "data" / "cusip_successors.json"
 PRICE_CACHE = ROOT / "data" / "prices.sqlite"
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 # Public URL prefix ("" at the root, "/13f" behind a path-routing proxy).  Set once at
 # startup from --base-path / $BASE_PATH; request_path() and render_document() read it.
 BASE_PATH = ""
@@ -42,14 +43,15 @@ STATIC_PATHS = {"/dashboard.html", "/dashboard.js", "/dashboard.css"}
 HTML_DOCUMENTS = frozenset({"dashboard.html"})
 # href="/..." and src="/..." in the served document; "//host" and data: URLs never match.
 ROOT_RELATIVE_ATTRIBUTE = re.compile(r'\b(href|src)="(/[^"]*)"')
-# The dashboard is the whole site: "/" (Top Holdings), "/initiations", "/movers", and
-# "/about".  The pre-landing-page "/dashboard…" URLs stay as aliases so old links keep
+# The dashboard is the whole site: "/" (Top Holdings), "/initiations", "/movers", "/map",
+# and "/about".  The pre-landing-page "/dashboard…" URLs stay as aliases so old links keep
 # working (dashboard.js rewrites them to the canonical path).
-DASHBOARD_ROUTES = {"/", "/initiations", "/movers", "/about"}
+DASHBOARD_ROUTES = {"/", "/initiations", "/movers", "/map", "/about"}
 DASHBOARD_ALIASES = {"/dashboard", "/dashboard/initiations", "/dashboard/movers"}
 DASHBOARD_VIEWS = frozenset({"holdings", "initiations", "movers"})
 DASHBOARD_SIDES = frozenset({"gainers", "losers"})
 DASHBOARD_MAX_HORIZON = 4
+MAP_SIZE = 40
 DASHBOARD_SORTS = frozenset({"metric", "ticker", "name", "price", "day", "ytd", "sector"})
 DASHBOARD_PRICE_SORTS = frozenset({"price", "day", "ytd"})
 DASHBOARD_UNMAPPED = frozenset({"exclude", "include"})
@@ -76,6 +78,7 @@ CONNECTION_TIMEOUT_SECONDS = 15
 API_SLOTS = threading.BoundedSemaphore(4)
 API_PARAMETERS = {
     "/api/meta": frozenset(),
+    "/api/map": frozenset(),
     "/api/dashboard": frozenset({"view", "horizon", "side", "sort", "direction", "page", "size", "unmapped"}),
 }
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -602,6 +605,8 @@ class Handler(SimpleHTTPRequestHandler):
             con.execute("BEGIN")
             if path == "/api/meta":
                 self.meta(con)
+            elif path == "/api/map":
+                self.map(con)
             elif path == "/api/dashboard":
                 self.dashboard(con, params, price_available)
         finally:
@@ -626,6 +631,38 @@ class Handler(SimpleHTTPRequestHandler):
                      "holding_count": snapshot[0], "total_value": snapshot[1],
                      "distinct_managers": snapshot[2], "distinct_issuers": snapshot[3]})
         self.json_response(meta)
+
+    def map(self, con):
+        """The largest mapped holdings with their holder share and average weight in every quarter.
+
+        ``avg_weight`` is exactly holder share times the average weight among holders, so the
+        two stored numbers are enough for the page to split a change into its two causes.
+        """
+        periods = [dict(r) for r in con.execute("""SELECT q.label,q.period_date,d.weight_manager_count manager_count
+          FROM periods q JOIN dashboard_period_stats d ON d.period_id=q.id ORDER BY q.period_date""")]
+        if not periods:
+            raise sqlite3.DatabaseError("The database does not contain any reporting periods")
+        position = {period["period_date"]: index for index, period in enumerate(periods)}
+        rows = {}
+        for r in con.execute("""WITH top AS (
+              SELECT w.security_id,w.avg_weight rank_weight FROM security_weight_stats w
+              JOIN securities s ON s.id=w.security_id
+              WHERE w.period_id=(SELECT id FROM periods ORDER BY period_date DESC LIMIT 1)
+                AND s.ticker!='' AND w.avg_weight>0
+              ORDER BY w.avg_weight DESC,w.holder_count DESC,s.cusip LIMIT ?)
+            SELECT s.cusip,s.ticker,s.issuer,coalesce(nullif(sec.name,''),s.issuer) name,
+              coalesce(sec.sector,'') sector,q.period_date,w.avg_weight,
+              100.0*w.holder_count/d.weight_manager_count holder_share
+            FROM top CROSS JOIN periods q JOIN dashboard_period_stats d ON d.period_id=q.id
+            JOIN security_weight_stats w ON w.period_id=q.id AND w.security_id=top.security_id
+            JOIN securities s ON s.id=top.security_id LEFT JOIN sectors sec ON sec.ticker=s.ticker
+            ORDER BY top.rank_weight DESC,s.cusip""", (MAP_SIZE,)):
+            row = rows.setdefault(r["cusip"], {
+                **{key: r[key] for key in ("cusip", "ticker", "issuer", "name", "sector")},
+                "series": [None] * len(periods)})
+            row["series"][position[r["period_date"]]] = [round(r["holder_share"], 4), round(r["avg_weight"], 6)]
+        self.json_response({"period": periods[-1]["label"], "period_date": periods[-1]["period_date"],
+                            "periods": periods, "rows": list(rows.values())})
 
     def dashboard(self, con, params, price_available: bool):
         options = dashboard_params(params)
@@ -765,12 +802,14 @@ def database_is_current(trust: bool = False) -> bool:
         watchlist_hash = sha256_file(STARRED_FUNDS) if STARRED_FUNDS.exists() else ""
         ticker_map_hash = sha256_file(TICKER_MAP) if TICKER_MAP.exists() else ""
         sector_hash = sha256_file(SECTORS) if SECTORS.exists() else ""
+        successors_hash = sha256_file(CUSIP_SUCCESSORS) if CUSIP_SUCCESSORS.exists() else ""
         return (json.loads(metadata.get("source_archives", "[]")) == archive_names
                 and json.loads(metadata.get("source_archive_hashes", "[]")) == archive_hashes
                 and metadata.get("ticker_map_sha256", "") == ticker_map_hash
                 and metadata.get("market_cap_sha256", "") == market_cap_hash
                 and metadata.get("fund_watchlist_sha256", "") == watchlist_hash
-                and metadata.get("sector_sha256", "") == sector_hash)
+                and metadata.get("sector_sha256", "") == sector_hash
+                and metadata.get("cusip_successors_sha256", "") == successors_hash)
     except (OSError, sqlite3.Error, json.JSONDecodeError, TypeError):
         return False
 

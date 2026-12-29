@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -81,13 +82,15 @@ class RefreshTests(unittest.TestCase):
         # The loaders bind default paths on import. Point both the readers and the
         # end-of-build digest checks at isolated fixture inputs.
         for key, loader in [("STARRED_FUNDS", "load_starred_funds"), ("TICKER_MAP", "load_ticker_map_snapshot"),
-                            ("MARKET_CAPS", "load_market_cap_snapshot"), ("SECTORS", "load_sector_snapshot")]:
+                            ("MARKET_CAPS", "load_market_cap_snapshot"), ("SECTORS", "load_sector_snapshot"),
+                            ("CUSIP_SUCCESSORS", "load_cusip_successors")]:
             path = root / (key + ".json")
             self.enterContext(mock.patch.object(builder, key, path))
             self.enterContext(mock.patch.object(server, key, path))
             self.enterContext(mock.patch.object(builder, loader, partial(getattr(builder, loader), path)))
         builder.TICKER_MAP.write_text(json.dumps({"037833100": "AAPL"}))
         builder.STARRED_FUNDS.write_text(json.dumps({"sources": [], "funds": [{"cik": i} for i in range(1, 21)]}))
+        builder.CUSIP_SUCCESSORS.write_text(json.dumps({"successors": {}}))
         self.files = {Q2: archive("30-JUN-2026", "13-AUG-2026")}
         self.requests = []
         self.enterContext(mock.patch.object(filings, "fetch", self.fetch))
@@ -152,6 +155,34 @@ class RefreshTests(unittest.TestCase):
         self.files[Q2] = historical
         filings.refresh()
         self.assertTrue(server.database_is_current())
+
+    def test_replaced_cusip_stays_one_security(self):
+        """An issuer's new CUSIP is not a new holding, a new holder, or a lost position."""
+        def rollup():
+            filings.refresh()
+            with closing(sqlite3.connect(self.database)) as con:
+                return con.execute("""SELECT w.period_id,s.cusip,s.ticker,w.holder_count,w.new_holder_count
+                    FROM security_weight_stats w JOIN securities s ON s.id=w.security_id
+                    ORDER BY w.period_id,s.cusip""").fetchall()
+
+        self.files[Q3] = archive("30-SEP-2026", "12-NOV-2026", "30233Q108")
+        builder.TICKER_MAP.write_text(json.dumps({"037833100": "OLD", "30233Q108": "NEW"}))
+        self.assertEqual(rollup(), [(1, "037833100", "OLD", 20, 0), (2, "30233Q108", "NEW", 20, 20)])
+        self.database.unlink()
+        builder.CUSIP_SUCCESSORS.write_text(json.dumps(
+            {"successors": {"037833100": {"cusip": "30233Q108"}}}))
+        self.assertEqual(rollup(), [(1, "30233Q108", "NEW", 20, 0), (2, "30233Q108", "NEW", 20, 0)])
+        self.assertTrue(server.database_is_current())
+        # Without its own mapping the current CUSIP inherits the ticker of the one it replaced.
+        self.database.unlink()
+        builder.TICKER_MAP.write_text(json.dumps({"037833100": "OLD"}))
+        self.assertEqual({row[2] for row in rollup()}, {"OLD"})
+
+    def test_missing_successor_map_fails_instead_of_splitting_issuers(self):
+        builder.CUSIP_SUCCESSORS.unlink()
+        with self.assertRaisesRegex(ValueError, "CUSIP successor map"):
+            filings.refresh()
+        self.assertFalse(self.database.exists())
 
     def test_concurrent_refresh_cannot_publish(self):
         self.database.parent.mkdir()

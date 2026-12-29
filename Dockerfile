@@ -31,7 +31,7 @@ RUN groupadd --gid 1000 app \
 
 COPY --chown=app:app \
     server.py build_database.py refresh_filings.py refresh_fund_signals.py refresh_market_caps.py \
-    enrich_tickers.py verify.py Makefile \
+    enrich_tickers.py find_cusip_changes.py verify.py Makefile \
     dashboard.html dashboard.js dashboard.css \
     README.md \
     ./

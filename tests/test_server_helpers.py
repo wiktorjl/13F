@@ -48,7 +48,7 @@ class ParameterHelperTests(unittest.TestCase):
             server.reject_unknown_params({"b": ["1"], "a": ["1"], "view": ["holdings"]},
                                          server.API_PARAMETERS["/api/dashboard"])
         # Only the two dashboard-era endpoints exist; the explorer's are gone for good.
-        self.assertEqual(set(server.API_PARAMETERS), {"/api/meta", "/api/dashboard"})
+        self.assertEqual(set(server.API_PARAMETERS), {"/api/meta", "/api/dashboard", "/api/map"})
         self.assertEqual(server.API_PARAMETERS["/api/meta"], frozenset())
 
 
@@ -79,7 +79,9 @@ class DashboardHelperTests(unittest.TestCase):
         # The dashboard is the whole site: four routes plus the legacy aliases, one document.
         self.assertEqual(server.static_path_for("/"), "/dashboard.html")
         self.assertEqual(server.static_path_for("/about"), "/dashboard.html")
-        self.assertEqual(server.DASHBOARD_ROUTES, {"/", "/initiations", "/movers", "/about"})
+        self.assertEqual(server.static_path_for("/map"), "/dashboard.html")
+        self.assertIsNone(server.static_path_for("/map/"))
+        self.assertEqual(server.DASHBOARD_ROUTES, {"/", "/initiations", "/movers", "/map", "/about"})
         self.assertEqual(server.DASHBOARD_ALIASES, {"/dashboard", "/dashboard/initiations", "/dashboard/movers"})
         self.assertEqual(server.STATIC_PATHS, {"/dashboard.html", "/dashboard.js", "/dashboard.css"})
         self.assertEqual(server.HTML_DOCUMENTS, {"dashboard.html"})
@@ -317,11 +319,13 @@ class FreshnessTests(unittest.TestCase):
             market_caps = root / "caps.json"
             watchlist = root / "funds.json"
             sectors = root / "sectors.json"
+            successors = root / "successors.json"
             archive.write_bytes(b"archive")
             ticker_map.write_bytes(b"tickers")
             market_caps.write_bytes(b"caps")
             watchlist.write_bytes(b"funds")
             sectors.write_bytes(b"sectors")
+            successors.write_bytes(b"successors")
 
             def digest(path: Path) -> str:
                 return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -334,6 +338,7 @@ class FreshnessTests(unittest.TestCase):
                 "market_cap_sha256": digest(market_caps),
                 "fund_watchlist_sha256": digest(watchlist),
                 "sector_sha256": digest(sectors),
+                "cusip_successors_sha256": digest(successors),
             }
             with closing(sqlite3.connect(database)) as con:
                 con.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -348,11 +353,16 @@ class FreshnessTests(unittest.TestCase):
                 mock.patch.object(server, "MARKET_CAPS", market_caps),
                 mock.patch.object(server, "STARRED_FUNDS", watchlist),
                 mock.patch.object(server, "SECTORS", sectors),
+                mock.patch.object(server, "CUSIP_SUCCESSORS", successors),
             ):
                 self.assertTrue(server.database_is_current())
                 market_caps.write_bytes(b"changed")
                 self.assertFalse(server.database_is_current())
                 market_caps.write_bytes(b"caps")
+                self.assertTrue(server.database_is_current())
+                successors.write_bytes(b"changed")
+                self.assertFalse(server.database_is_current())
+                successors.write_bytes(b"successors")
                 self.assertTrue(server.database_is_current())
                 sectors.write_bytes(b"changed")
                 self.assertFalse(server.database_is_current())
@@ -375,7 +385,7 @@ class FreshnessTests(unittest.TestCase):
                     "source_archives": json.dumps([archive.name]),
                     "source_archive_hashes": json.dumps([{"name": archive.name, "sha256": digest}]),
                     "ticker_map_sha256": "", "market_cap_sha256": "", "fund_watchlist_sha256": "",
-                    "sector_sha256": "",
+                    "sector_sha256": "", "cusip_successors_sha256": "",
                 }.items())
                 con.commit()
             missing = root / "missing.json"
@@ -386,6 +396,7 @@ class FreshnessTests(unittest.TestCase):
                 mock.patch.object(server, "MARKET_CAPS", missing),
                 mock.patch.object(server, "STARRED_FUNDS", missing),
                 mock.patch.object(server, "SECTORS", missing),
+                mock.patch.object(server, "CUSIP_SUCCESSORS", missing),
             ):
                 with mock.patch.object(server, "ARCHIVE_DIR", archives):
                     self.assertTrue(server.database_is_current())

@@ -537,7 +537,8 @@ class UIWalkthrough:
                 rowCount: document.querySelectorAll('#dashRows .dash-row').length,
                 statusHidden: Boolean(document.querySelector('#dashStatus')?.hidden),
                 controlsVisible: document.querySelector('#dashControls')?.hidden === false,
-                aboutVisible: document.querySelector('#dashAbout')?.hidden === false,
+                aboutVisible: document.querySelector('#dashAbout')?.hidden === false
+                  || document.querySelector('#dashMap')?.hidden === false,
                 navLinks: [...document.querySelectorAll('#dashNav a')].map(link => link.dataset.view),
                 tapTargets,
                 smallTapTargets: tapTargets.filter(target => target.height < 44),
@@ -561,14 +562,14 @@ class UIWalkthrough:
                 or result["controlsVisible"] != (view == "movers")):
             self.viewport_failures.append(
                 f"dashboard {name} viewport ({view}) has no rows, a visible status line, or the wrong panels shown: {result}")
-        if result["navLinks"] != ["holdings", "initiations", "movers", "about"]:
+        if result["navLinks"] != ["holdings", "initiations", "movers", "map", "about"]:
             self.viewport_failures.append(f"dashboard {name} viewport has an unexpected nav: {result['navLinks']}")
         if mobile:
             # The phone layout: the sortable headers collapse into one visible line of sort links, and every
             # header link, Movers toggle, pager link, and sort link is at least 44px tall.
             measured = {selector: sum(1 for target in result["tapTargets"] if target["selector"] == selector)
                         for selector in ("#dashNav a", "#dashSide a", "#dashHorizon a", "#dashPager a", "#dashHead [data-sort] a")}
-            required = {"#dashNav a": 4, "#dashHead [data-sort] a": 7}
+            required = {"#dashNav a": 5, "#dashHead [data-sort] a": 7}
             if view == "movers":
                 required.update({"#dashSide a": 2, "#dashHorizon a": 4})
             missing = {selector: count for selector, count in required.items() if measured.get(selector, 0) < count}
@@ -895,6 +896,82 @@ class UIWalkthrough:
         cdp.wait_for("table restored after About", "document.querySelector('#dashTable')?.hidden === false && document.querySelector('#dashAbout')?.hidden === true")
         cdp.wait_for("holdings URL after About", "location.pathname === '/' && !location.search")
 
+    def dashboard_map(self) -> None:
+        """The Map tab: one /api/map request serves every timeframe and selection, a dot and a table link select
+        the same way, each change splits exactly into its two parts, and the plot fits desktop and phone."""
+        cdp = self.cdp
+        ready = ("document.querySelector('#dashMap')?.hidden === false && document.querySelector('#dashStatus')?.hidden === true"
+                 " && document.querySelectorAll('#mapRows tr').length > 0 && document.querySelectorAll('#mapSvg .map-dot').length > 0")
+        mark = len(cdp.responses)
+        cdp.click('#dashNav a[data-view="map"]')
+        cdp.wait_for_api("/api/map", mark)
+        cdp.wait_for("map drawn", ready)
+        cdp.wait_for("map chrome", """document.title === '13F Dashboard — Map' && location.pathname === '/map' && !location.search
+          && ['dashTable', 'dashControls', 'dashPager', 'dashAbout'].every(id => document.getElementById(id).hidden)
+          && document.querySelector('#dashPeriod').hidden === false
+          && document.querySelector('#mapHorizon a.active')?.dataset.horizon === '4'""")
+        requests = "performance.getEntriesByType('resource').filter(entry => entry.name.endsWith('/api/map')).length"
+        before = cdp.evaluate(requests)
+        cdp.click('#mapHorizon a[data-horizon="1"]')
+        cdp.wait_for("map 1Q", "location.search === '?horizon=1' && document.querySelector('#mapHorizon a.active')?.dataset.horizon === '1'")
+        ticker = cdp.evaluate("[...document.querySelectorAll('#mapRows a')].at(-1).dataset.ticker")
+        cdp.evaluate("document.querySelector('#mapRows tr:last-child a').focus()")
+        cdp.click("#mapRows tr:last-child a")  # The redraw must keep keyboard focus on the link.
+        cdp.wait_for("map table selection", f"""new URLSearchParams(location.search).get('ticker') === {json.dumps(ticker)}
+          && document.querySelector('#mapRows a[aria-current]')?.dataset.ticker === {json.dumps(ticker)}
+          && document.activeElement?.dataset.ticker === {json.dumps(ticker)}""")
+        # Select the first holding by clicking its dot (SVG circles have no click(); send real coordinates).
+        target = cdp.evaluate("""(() => {
+          const dot = document.querySelector('#mapSvg .map-dot[data-ticker]');
+          dot.scrollIntoView({block: 'center'});
+          const rect = dot.getBoundingClientRect();
+          return {ticker: dot.dataset.ticker, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+        })()""")
+        cdp.command("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": target["x"], "y": target["y"]})
+        cdp.wait_for("map tooltip", f"document.querySelector('#mapTip').hidden === false && document.querySelector('#mapTip').textContent.startsWith({json.dumps(target['ticker'])})")
+        for kind in ("mousePressed", "mouseReleased"):
+            cdp.command("Input.dispatchMouseEvent", {"type": kind, "x": target["x"], "y": target["y"],
+                                                     "button": "left", "clickCount": 1})
+        cdp.wait_for("map dot selection", f"new URLSearchParams(location.search).get('ticker') === {json.dumps(target['ticker'])}")
+        cdp.click('#mapHorizon a[data-horizon="all"]')
+        cdp.wait_for("map full history", "new URLSearchParams(location.search).get('horizon') === 'all' && new URLSearchParams(location.search).has('ticker')")
+        if cdp.evaluate(requests) != before:
+            raise WalkthroughFailure("Changing the map's timeframe or selection fetched /api/map again")
+        # Every row's change is the sum of its two parts, up to the two-decimal rounding of three numbers.
+        mismatches = cdp.evaluate("""[...document.querySelectorAll('#mapRows tr')].filter(row => {
+          const [change, holders, size] = [...row.cells].slice(3).map(cell => Number(cell.textContent.replace('−', '-').replace(/[^0-9.-]/g, '')));
+          return !(Math.abs(change - holders - size) <= 0.0151);
+        }).map(row => row.textContent)""")
+        if mismatches:
+            raise WalkthroughFailure(f"Map changes do not add up: {mismatches}")
+        cdp.evaluate("history.back()")
+        cdp.wait_for("map history", "new URLSearchParams(location.search).get('horizon') === '1'")
+        for name, width, height, mobile in (("map", 1440, 1200, False), ("map-mobile", 375, 812, True), ("map-narrow", 660, 900, False)):
+            self.set_viewport(width, height, mobile)
+            cdp.command("Page.reload", {"ignoreCache": True})
+            cdp.wait_for(f"{name} width", f"window.innerWidth === {width} && document.readyState === 'complete'")
+            cdp.wait_for(f"{name} drawn", ready)
+            layout = cdp.evaluate("""(() => {
+              const box = document.querySelector('#mapPlot').getBoundingClientRect();
+              const text = [...document.querySelectorAll('#mapSvg text')].map(node => node.getBoundingClientRect());
+              const small = [...document.querySelectorAll('#mapHorizon a, #mapRows a, #mapMore, #dashNav a')]
+                .filter(node => !node.hidden && node.getBoundingClientRect().height < 43.5).map(node => node.textContent);
+              return {overflow: document.documentElement.scrollWidth - innerWidth,
+                clipped: text.filter(rect => rect.left < box.left - 2 || rect.right > box.right + 2).length, small};
+            })()""")
+            if layout["overflow"] > 0 or layout["clipped"] or (mobile and layout["small"]):
+                raise WalkthroughFailure(f"{name} layout: {layout}")
+            if self.screenshot_dir is not None:
+                screenshot = self.screenshot_dir / f"dashboard-{name}.png"
+                cdp.screenshot(screenshot)
+                self.screenshots[f"dashboard-{name}"] = str(screenshot.resolve())
+        self.set_viewport(1440, 1000, False)
+        mark = len(cdp.responses)
+        cdp.click('#dashNav a[data-view="holdings"]')
+        cdp.wait_for_api("/api/dashboard", mark, {"view": "holdings", "page": "1"})
+        self.dashboard_ready("holdings")
+        cdp.wait_for("table restored after Map", "document.querySelector('#dashMap').hidden && !document.querySelector('#dashTable').hidden")
+
     def dashboard_phone_movers(self) -> None:
         """Top Movers reloaded at two phone widths: the compact sort line, the wrapped toggles, and 44px-tall hit
         boxes on every plain-text control, with no horizontal overflow."""
@@ -921,6 +998,7 @@ class UIWalkthrough:
         self.step("Check dashboard accessibility", self.dashboard_accessibility)
         self.step("Recover from a dashboard request error", self.dashboard_error_recovery)
         self.step("Open the About tab and return", self.dashboard_about)
+        self.step("Explore the Map tab and return", self.dashboard_map)
         self.step("Check the dashboard mobile viewport",
                   lambda: self.dashboard_viewport_check("mobile", 375, 812, True, view="holdings",
                                                         expected={"view": "holdings", "page": "1"}))

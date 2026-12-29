@@ -1,0 +1,1983 @@
+{
+ "description": "Old CUSIP -> the CUSIP that replaced it for the same issuer and share class (renames, redomiciles, holding-company reorganizations, reverse splits, relisted funds). Mergers, spin-offs and split-offs are not successions. Evidence comes from find_cusip_changes.py: managers complete in both quarters that dropped the old CUSIP and newly reported the new one. Review every addition by hand.",
+ "reviewed_at": "2026-12-29",
+ "successors": {
+  "00165C104": {
+   "cusip": "00165C302",
+   "issuer": "AMC ENTMT HLDGS INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 118,
+    "dropped": 188,
+    "added": 157,
+    "share_ratio": 0.21,
+    "ratio_agreement": 0.26
+   }
+  },
+  "00302L108": {
+   "cusip": "00302L207",
+   "issuer": "ABRDN GLOBAL PREMIER PPTYS F",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 51,
+    "dropped": 71,
+    "added": 66,
+    "share_ratio": 0.33,
+    "ratio_agreement": 0.73
+   }
+  },
+  "00430H102": {
+   "cusip": "00430H201",
+   "issuer": "ACCELERATE DIAGNOSTICS INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 20,
+    "dropped": 33,
+    "added": 27,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.79
+   }
+  },
+  "007924103": {
+   "cusip": "0076CA104",
+   "issuer": "AEGON LTD AMER REG 1 CERT",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 101,
+    "dropped": 115,
+    "added": 133,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.7
+   }
+  },
+  "00835Q103": {
+   "cusip": "00835Q202",
+   "issuer": "AEVA TECHNOLOGIES INC",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 45,
+    "dropped": 71,
+    "added": 51,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.61
+   }
+  },
+  "03062D100": {
+   "cusip": "03062D803",
+   "issuer": "AMERICAS GOLD AND SILVER COR",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 37,
+    "dropped": 44,
+    "added": 58,
+    "share_ratio": 0.4,
+    "ratio_agreement": 0.32
+   }
+  },
+  "035128206": {
+   "cusip": "G0378L100",
+   "issuer": "ANGLOGOLD ASHANTI PLC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 88,
+    "dropped": 131,
+    "added": 112,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.39
+   }
+  },
+  "040413106": {
+   "cusip": "040413205",
+   "issuer": "ARISTA NETWORKS INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 1005,
+    "dropped": 1144,
+    "added": 1153,
+    "share_ratio": 4.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "042315507": {
+   "cusip": "042315705",
+   "issuer": "ARMOUR RESIDENTIAL REIT INC",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 68,
+    "dropped": 102,
+    "added": 94,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.36
+   }
+  },
+  "04351P101": {
+   "cusip": "K08588103",
+   "issuer": "ASCENDIS PHARMA A/S",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 168,
+    "dropped": 206,
+    "added": 240,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "04546C205": {
+   "cusip": "04546C304",
+   "issuer": "ASSERTIO HOLDINGS INC",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 33,
+    "dropped": 54,
+    "added": 40,
+    "share_ratio": 0.064,
+    "ratio_agreement": 0.52
+   }
+  },
+  "046353108": {
+   "cusip": "G0593M107",
+   "issuer": "ASTRAZENECA PLC",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 844,
+    "dropped": 1095,
+    "added": 1060,
+    "share_ratio": 0.5,
+    "ratio_agreement": 0.6
+   }
+  },
+  "04930R107": {
+   "cusip": "642045108",
+   "issuer": "ATLAS ENERGY SOLUTIONS INC",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 52,
+    "dropped": 78,
+    "added": 76,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "05156X884": {
+   "cusip": "05156X850",
+   "issuer": "AURORA CANNABIS INC COM",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 98,
+    "dropped": 143,
+    "added": 122,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.5
+   }
+  },
+  "05337M104": {
+   "cusip": "G29687103",
+   "issuer": "AVADEL PHARMACEUTICALS PLC",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 76,
+    "dropped": 92,
+    "added": 110,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.49
+   }
+  },
+  "05541T101": {
+   "cusip": "088929104",
+   "issuer": "BGC GROUP INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 123,
+    "dropped": 147,
+    "added": 154,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.61
+   }
+  },
+  "05968L102": {
+   "cusip": "40090E106",
+   "issuer": "GRUPO CIBEST SA SPON ADS",
+   "first_reported": "2025-06-30",
+   "note": "Bancolombia ADSs became Grupo Cibest ADSs in a holding-company reorganization",
+   "evidence": {
+    "moved": 99,
+    "dropped": 121,
+    "added": 115,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.43
+   }
+  },
+  "067901108": {
+   "cusip": "06849F108",
+   "issuer": "BARRICK MNG CORP",
+   "first_reported": "2025-06-30",
+   "note": "Barrick Gold renamed Barrick Mining",
+   "evidence": {
+    "moved": 477,
+    "dropped": 589,
+    "added": 566,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.53
+   }
+  },
+  "09247X101": {
+   "cusip": "09290D101",
+   "issuer": "BLACKROCK INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 1107,
+    "dropped": 1289,
+    "added": 1399,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.71
+   }
+  },
+  "09263B108": {
+   "cusip": "09263B207",
+   "issuer": "BLACKSKY TECHNOLOGY INC",
+   "first_reported": "2024-09-30",
+   "evidence": {
+    "moved": 39,
+    "dropped": 63,
+    "added": 54,
+    "share_ratio": 0.12,
+    "ratio_agreement": 0.58
+   }
+  },
+  "11259V106": {
+   "cusip": "113006100",
+   "issuer": "BROOKFIELD BUSINESS CORP",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 78,
+    "dropped": 96,
+    "added": 100,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.44
+   }
+  },
+  "11275Q107": {
+   "cusip": "11276H106",
+   "issuer": "BROOKFIELD INFRASTRUCTURE CO",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 210,
+    "dropped": 269,
+    "added": 231,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.62
+   }
+  },
+  "11284V105": {
+   "cusip": "11285B108",
+   "issuer": "BROOKFIELD RENEWABLE CORP",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 224,
+    "dropped": 275,
+    "added": 257,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "13645T100": {
+   "cusip": "13646K108",
+   "issuer": "CANADIAN PACIFIC KANSAS CITY",
+   "first_reported": "2023-06-30",
+   "note": "Canadian Pacific Railway renamed Canadian Pacific Kansas City",
+   "evidence": {
+    "moved": 494,
+    "dropped": 570,
+    "added": 608,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.71
+   }
+  },
+  "14171W103": {
+   "cusip": "14171W202",
+   "issuer": "CAREMAX INC",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 27,
+    "dropped": 39,
+    "added": 32,
+    "share_ratio": 0.033,
+    "ratio_agreement": 0.54
+   }
+  },
+  "143658300": {
+   "cusip": "G2004J103",
+   "issuer": "CARNIVAL CORP LTD",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 675,
+    "dropped": 805,
+    "added": 803,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.47
+   }
+  },
+  "15101Q108": {
+   "cusip": "15101Q207",
+   "issuer": "CELESTICA INC",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 165,
+    "dropped": 200,
+    "added": 244,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.34
+   }
+  },
+  "216648402": {
+   "cusip": "216648501",
+   "issuer": "COOPER COS INC",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 376,
+    "dropped": 423,
+    "added": 438,
+    "share_ratio": 4.0,
+    "ratio_agreement": 0.63
+   }
+  },
+  "22576C101": {
+   "cusip": "92340V107",
+   "issuer": "VEREN INC",
+   "first_reported": "2024-06-30",
+   "note": "Crescent Point Energy renamed Veren",
+   "evidence": {
+    "moved": 118,
+    "dropped": 146,
+    "added": 139,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "226718104": {
+   "cusip": "L20675101",
+   "issuer": "CRITEO S A",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 66,
+    "dropped": 94,
+    "added": 83,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.55
+   }
+  },
+  "22978P106": {
+   "cusip": "22978P205",
+   "issuer": "CUE BIOPHARMA INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 28,
+    "dropped": 44,
+    "added": 43,
+    "share_ratio": 0.033,
+    "ratio_agreement": 0.25
+   }
+  },
+  "25381B101": {
+   "cusip": "25382K100",
+   "issuer": "DIGIMARC CORP",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 68,
+    "dropped": 81,
+    "added": 80,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.49
+   }
+  },
+  "25434V559": {
+   "cusip": "25239Y154",
+   "issuer": "DFA INVT DIMENSIONS GROUP IN",
+   "first_reported": "2026-09-30",
+   "note": "Dimensional US Vector Equity ETF (DXUV) moved to an ETF share class, 1:1",
+   "source": "https://www.dimensional.com/chmedia/521500/source/download/upcoming-fund-mergers.pdf",
+   "evidence": {
+    "moved": 41,
+    "dropped": 60,
+    "added": 59,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.54
+   }
+  },
+  "25434V625": {
+   "cusip": "25239Y220",
+   "issuer": "DFA INVT DIMENSIONS GROUP IN",
+   "first_reported": "2026-09-30",
+   "note": "Dimensional US Core Equity 1 ETF (DCOR) moved to an ETF share class, 1:1",
+   "source": "https://www.dimensional.com/chmedia/521500/source/download/upcoming-fund-mergers.pdf",
+   "evidence": {
+    "moved": 140,
+    "dropped": 198,
+    "added": 156,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.62
+   }
+  },
+  "25434V815": {
+   "cusip": "25239Y170",
+   "issuer": "DFA INVT DIMENSIONS GROUP IN",
+   "first_reported": "2026-09-30",
+   "note": "Dimensional US Small Cap Value ETF (DFSV) moved to an ETF share class, 1:1",
+   "source": "https://www.dimensional.com/chmedia/521500/source/download/upcoming-fund-mergers.pdf",
+   "evidence": {
+    "moved": 346,
+    "dropped": 499,
+    "added": 378,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.75
+   }
+  },
+  "25434V823": {
+   "cusip": "25239Y147",
+   "issuer": "DFA INVT DIMENSIONS GROUP IN",
+   "first_reported": "2026-09-30",
+   "note": "Dimensional US Real Estate ETF (DFAR) moved to an ETF share class, 1:1",
+   "source": "https://www.dimensional.com/chmedia/521500/source/download/upcoming-fund-mergers.pdf",
+   "evidence": {
+    "moved": 202,
+    "dropped": 255,
+    "added": 224,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.7
+   }
+  },
+  "25434V831": {
+   "cusip": "25239Y196",
+   "issuer": "DFA INVT DIMENSIONS GROUP IN",
+   "first_reported": "2026-09-30",
+   "note": "Dimensional US High Profitability ETF (DUHP) moved to an ETF share class, 1:1",
+   "source": "https://www.dimensional.com/chmedia/521500/source/download/upcoming-fund-mergers.pdf",
+   "evidence": {
+    "moved": 337,
+    "dropped": 460,
+    "added": 365,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.72
+   }
+  },
+  "26614N102": {
+   "cusip": "26614N201",
+   "issuer": "DUPONT DE NEMOURS INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 813,
+    "dropped": 968,
+    "added": 878,
+    "share_ratio": 0.33,
+    "ratio_agreement": 0.65
+   }
+  },
+  "26924G102": {
+   "cusip": "032108649",
+   "issuer": "AMPLIFY ETF TR",
+   "first_reported": "2024-03-31",
+   "note": "ETFMG Prime Junior Silver Miners ETF (SILJ) moved to Amplify ETF Trust",
+   "evidence": {
+    "moved": 53,
+    "dropped": 75,
+    "added": 70,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.57
+   }
+  },
+  "26924G201": {
+   "cusip": "032108664",
+   "issuer": "AMPLIFY CYBERSECURITY ETF",
+   "first_reported": "2024-03-31",
+   "note": "ETFMG Prime Cyber Security ETF (HACK) moved to Amplify ETF Trust",
+   "evidence": {
+    "moved": 150,
+    "dropped": 202,
+    "added": 193,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.73
+   }
+  },
+  "26924G409": {
+   "cusip": "032108656",
+   "issuer": "AMPLIFY ETF TR",
+   "first_reported": "2024-03-31",
+   "note": "ETFMG Prime Mobile Payments ETF (IPAY) moved to Amplify ETF Trust",
+   "evidence": {
+    "moved": 50,
+    "dropped": 76,
+    "added": 58,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.52
+   }
+  },
+  "26924G508": {
+   "cusip": "032108631",
+   "issuer": "AMPLIFY ETF TR",
+   "first_reported": "2024-03-31",
+   "note": "ETFMG Alternative Harvest ETF (MJ) moved to Amplify ETF Trust",
+   "evidence": {
+    "moved": 99,
+    "dropped": 156,
+    "added": 128,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.64
+   }
+  },
+  "27616P103": {
+   "cusip": "27616P301",
+   "issuer": "EASTERLY GOVT PPTYS INC",
+   "first_reported": "2025-06-30",
+   "evidence": {
+    "moved": 131,
+    "dropped": 194,
+    "added": 160,
+    "share_ratio": 0.4,
+    "ratio_agreement": 0.53
+   }
+  },
+  "30231G102": {
+   "cusip": "30233Q108",
+   "issuer": "EXXONMOBIL HOLDINGS CORP",
+   "first_reported": "2026-09-30",
+   "source": "https://investor.exxonmobil.com/sec-filings/all-sec-filings/content/0000876661-26-000593/0000876661-26-000593.pdf",
+   "evidence": {
+    "moved": 2951,
+    "dropped": 3269,
+    "added": 3454,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.75
+   }
+  },
+  "339041105": {
+   "cusip": "219948106",
+   "issuer": "CORPAY INC",
+   "first_reported": "2024-03-31",
+   "note": "Fleetcor Technologies renamed Corpay",
+   "evidence": {
+    "moved": 362,
+    "dropped": 428,
+    "added": 430,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.62
+   }
+  },
+  "349853101": {
+   "cusip": "34986A104",
+   "issuer": "FORWARD AIR CORP COM",
+   "first_reported": "2025-06-30",
+   "evidence": {
+    "moved": 112,
+    "dropped": 153,
+    "added": 145,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.44
+   }
+  },
+  "349915108": {
+   "cusip": "349942102",
+   "issuer": "FORTUNA MNG CORP",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 80,
+    "dropped": 112,
+    "added": 109,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.46
+   }
+  },
+  "36322Q206": {
+   "cusip": "G2646Y104",
+   "issuer": "DAMORA THERAPEUTICS INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 64,
+    "dropped": 76,
+    "added": 89,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "36468G103": {
+   "cusip": "36468G202",
+   "issuer": "GAMESQUARE HLDGS INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 21,
+    "dropped": 34,
+    "added": 24,
+    "share_ratio": 0.12,
+    "ratio_agreement": 0.48
+   }
+  },
+  "376535100": {
+   "cusip": "376535878",
+   "issuer": "GLADSTONE CAP CORP",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 34,
+    "dropped": 47,
+    "added": 50,
+    "share_ratio": 0.5,
+    "ratio_agreement": 0.52
+   }
+  },
+  "37954A204": {
+   "cusip": "37954A303",
+   "issuer": "CHIRON REAL ESTATE INC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 95,
+    "dropped": 140,
+    "added": 118,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.52
+   }
+  },
+  "37954Y434": {
+   "cusip": "37960A214",
+   "issuer": "GLOBAL X FDS",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 23,
+    "dropped": 36,
+    "added": 28,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.48
+   }
+  },
+  "37960A537": {
+   "cusip": "37960A438",
+   "issuer": "GLOBAL X FDS",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 28,
+    "dropped": 30,
+    "added": 41,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.33
+   }
+  },
+  "381098300": {
+   "cusip": "381098409",
+   "issuer": "MERIDIAN HOLDINGS INC",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 27,
+    "dropped": 41,
+    "added": 34,
+    "share_ratio": 0.083,
+    "ratio_agreement": 0.33
+   }
+  },
+  "387437114": {
+   "cusip": "387437205",
+   "issuer": "GRANITE REAL ESTATE INVT TR",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 50,
+    "dropped": 52,
+    "added": 61,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.61
+   }
+  },
+  "38983D300": {
+   "cusip": "38983D854",
+   "issuer": "RITHM PPTY TR INC",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 41,
+    "dropped": 57,
+    "added": 46,
+    "share_ratio": 0.17,
+    "ratio_agreement": 0.41
+   }
+  },
+  "389930108": {
+   "cusip": "389930207",
+   "issuer": "GRAYSCALE BITCOIN MINI TR ET",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 221,
+    "dropped": 336,
+    "added": 276,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.62
+   }
+  },
+  "438516106": {
+   "cusip": "438516205",
+   "issuer": "HONEYWELL INTL INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 1615,
+    "dropped": 2300,
+    "added": 1732,
+    "share_ratio": 0.5,
+    "ratio_agreement": 0.68
+   }
+  },
+  "44267D107": {
+   "cusip": "44267T102",
+   "issuer": "HOWARD HUGHES HOLDINGS INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 132,
+    "dropped": 166,
+    "added": 143,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.61
+   }
+  },
+  "444097109": {
+   "cusip": "444097406",
+   "issuer": "HUDSON PACIFIC PROPERTIES IN",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 116,
+    "dropped": 192,
+    "added": 138,
+    "share_ratio": 0.14,
+    "ratio_agreement": 0.38
+   }
+  },
+  "44812T102": {
+   "cusip": "44812J104",
+   "issuer": "HUT 8 CORP",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 54,
+    "dropped": 86,
+    "added": 70,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.43
+   }
+  },
+  "45175G108": {
+   "cusip": "45175G207",
+   "issuer": "IMAGENEBIO INC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 22,
+    "dropped": 32,
+    "added": 27,
+    "share_ratio": 0.083,
+    "ratio_agreement": 0.32
+   }
+  },
+  "46137V589": {
+   "cusip": "46137V118",
+   "issuer": "INVESCO GLOBAL LISTED PRIVATE EQUITY ETF",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 44,
+    "dropped": 65,
+    "added": 54,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.63
+   }
+  },
+  "46138E164": {
+   "cusip": "46138G474",
+   "issuer": "INVESCO EXCH TRADED FD TR II",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 21,
+    "dropped": 31,
+    "added": 30,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.6
+   }
+  },
+  "483709101": {
+   "cusip": "G5214E103",
+   "issuer": "KANDI TECHNOLOGIES GROUP INC",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 26,
+    "dropped": 32,
+    "added": 29,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.6
+   }
+  },
+  "49372L100": {
+   "cusip": "49372L209",
+   "issuer": "KEZAR LIFE SCIENCES INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 28,
+    "dropped": 43,
+    "added": 32,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.52
+   }
+  },
+  "50540R409": {
+   "cusip": "504922105",
+   "issuer": "LABCORP HOLDINGS INC COM SHS E",
+   "first_reported": "2024-06-30",
+   "note": "Laboratory Corporation of America became Labcorp Holdings",
+   "evidence": {
+    "moved": 574,
+    "dropped": 695,
+    "added": 632,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.65
+   }
+  },
+  "512807108": {
+   "cusip": "512807306",
+   "issuer": "LAM RESEARCH CORP",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 865,
+    "dropped": 1051,
+    "added": 1132,
+    "share_ratio": 10.0,
+    "ratio_agreement": 0.57
+   }
+  },
+  "529043101": {
+   "cusip": "529043408",
+   "issuer": "LXP INDUSTRIAL TRUST",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 179,
+    "dropped": 233,
+    "added": 209,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.49
+   }
+  },
+  "531229409": {
+   "cusip": "531229813",
+   "issuer": "LIBERTY MEDIA CORP DEL",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 157,
+    "dropped": 204,
+    "added": 187,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.61
+   }
+  },
+  "531229607": {
+   "cusip": "531229789",
+   "issuer": "LIBERTY MEDIA CORP DEL COM LBTY SRM S C",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 206,
+    "dropped": 256,
+    "added": 245,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.6
+   }
+  },
+  "531229854": {
+   "cusip": "531229755",
+   "issuer": "LIBERTY MEDIA CORP DEL",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 255,
+    "dropped": 316,
+    "added": 291,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.63
+   }
+  },
+  "531229870": {
+   "cusip": "531229771",
+   "issuer": "LIBERTY MEDIA CORP DEL",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 124,
+    "dropped": 149,
+    "added": 135,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.69
+   }
+  },
+  "53680Q207": {
+   "cusip": "53681K100",
+   "issuer": "LITHIUM AMERICAS ARGENTINA C",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 95,
+    "dropped": 133,
+    "added": 138,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.47
+   }
+  },
+  "53681K100": {
+   "cusip": "H5012F103",
+   "issuer": "LITHIUM ARGENTINA AG",
+   "first_reported": "2025-03-31",
+   "note": "Lithium Americas (Argentina) renamed Lithium Argentina and redomiciled",
+   "evidence": {
+    "moved": 101,
+    "dropped": 142,
+    "added": 117,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.6
+   }
+  },
+  "54975P102": {
+   "cusip": "54975P201",
+   "issuer": "LUFAX HOLDING LTD",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 71,
+    "dropped": 95,
+    "added": 76,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.39
+   }
+  },
+  "57142B104": {
+   "cusip": "57142B203",
+   "issuer": "MARQETA INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 105,
+    "dropped": 149,
+    "added": 141,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.48
+   }
+  },
+  "60255C885": {
+   "cusip": "24477V105",
+   "issuer": "DEFINIUM THERAPEUTICS INC",
+   "first_reported": "2026-03-31",
+   "note": "Mind Medicine (MindMed) renamed Definium Therapeutics",
+   "source": "https://www.miaxglobal.com/sites/default/files/alert-files/MNMD_Symbol_Change_58181.pdf",
+   "evidence": {
+    "moved": 133,
+    "dropped": 156,
+    "added": 189,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.5
+   }
+  },
+  "608550109": {
+   "cusip": "608550208",
+   "issuer": "MOLECULAR TEMPLATES INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 20,
+    "dropped": 28,
+    "added": 23,
+    "share_ratio": 0.067,
+    "ratio_agreement": 0.37
+   }
+  },
+  "649445103": {
+   "cusip": "649445400",
+   "issuer": "FLAGSTAR BANK NA",
+   "first_reported": "2024-09-30",
+   "evidence": {
+    "moved": 211,
+    "dropped": 333,
+    "added": 263,
+    "share_ratio": 0.33,
+    "ratio_agreement": 0.47
+   }
+  },
+  "66982D104": {
+   "cusip": "66982H105",
+   "issuer": "NOVA MINERALS CORP",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 20,
+    "dropped": 27,
+    "added": 23,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.55
+   }
+  },
+  "682310875": {
+   "cusip": "68237V103",
+   "issuer": "ONCOLYTICS BIOTECH INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 34,
+    "dropped": 39,
+    "added": 53,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.68
+   }
+  },
+  "682680103": {
+   "cusip": "30609A109",
+   "issuer": "ONEOK INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 1192,
+    "dropped": 1362,
+    "added": 1309,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.72
+   }
+  },
+  "68404V100": {
+   "cusip": "68404V209",
+   "issuer": "OPTINOSE INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 29,
+    "dropped": 47,
+    "added": 31,
+    "share_ratio": 0.067,
+    "ratio_agreement": 0.59
+   }
+  },
+  "68620P101": {
+   "cusip": "68620P705",
+   "issuer": "ORGANIGRAM HLDGS INC",
+   "first_reported": "2023-09-30",
+   "evidence": {
+    "moved": 37,
+    "dropped": 56,
+    "added": 43,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.42
+   }
+  },
+  "68620P705": {
+   "cusip": "68617J100",
+   "issuer": "ORGANIGRAM GLOBAL INC",
+   "first_reported": "2025-06-30",
+   "evidence": {
+    "moved": 39,
+    "dropped": 46,
+    "added": 57,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.71
+   }
+  },
+  "68827L101": {
+   "cusip": "68390D106",
+   "issuer": "OR ROYALTIES INC.",
+   "first_reported": "2025-06-30",
+   "note": "Osisko Gold Royalties renamed OR Royalties",
+   "evidence": {
+    "moved": 121,
+    "dropped": 155,
+    "added": 144,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "68828E809": {
+   "cusip": "68827X105",
+   "issuer": "OSISKO GOLD GROUP INC",
+   "first_reported": "2026-09-30",
+   "note": "Osisko Development renamed Osisko Gold Group",
+   "source": "https://www.sec.gov/Archives/edgar/data/0001431852/000117184326004656/exh_991.htm",
+   "evidence": {
+    "moved": 58,
+    "dropped": 72,
+    "added": 76,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.53
+   }
+  },
+  "69007J106": {
+   "cusip": "69007J304",
+   "issuer": "OUTFRONT MEDIA INC",
+   "first_reported": "2025-03-31",
+   "evidence": {
+    "moved": 141,
+    "dropped": 164,
+    "added": 189,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.52
+   }
+  },
+  "724078100": {
+   "cusip": "724078209",
+   "issuer": "PIPER SANDLER COMPANIES",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 250,
+    "dropped": 307,
+    "added": 292,
+    "share_ratio": 4.0,
+    "ratio_agreement": 0.5
+   }
+  },
+  "74006W108": {
+   "cusip": "74006W207",
+   "issuer": "PRAXIS PRECISION MEDICINES I",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 35,
+    "dropped": 51,
+    "added": 41,
+    "share_ratio": 0.067,
+    "ratio_agreement": 0.47
+   }
+  },
+  "75134P303": {
+   "cusip": "75134P600",
+   "issuer": "RAMACO RES INC",
+   "first_reported": "2023-06-30",
+   "evidence": {
+    "moved": 46,
+    "dropped": 63,
+    "added": 62,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.38
+   }
+  },
+  "766559603": {
+   "cusip": "766559702",
+   "issuer": "RIGEL PHARMACEUTICALS INC",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 48,
+    "dropped": 73,
+    "added": 56,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.45
+   }
+  },
+  "767744105": {
+   "cusip": "74935Q107",
+   "issuer": "RB GLOBAL INC",
+   "first_reported": "2023-06-30",
+   "note": "Ritchie Bros. Auctioneers renamed RB Global",
+   "evidence": {
+    "moved": 249,
+    "dropped": 334,
+    "added": 279,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.49
+   }
+  },
+  "773122106": {
+   "cusip": "773121108",
+   "issuer": "ROCKET LAB CORP",
+   "first_reported": "2025-06-30",
+   "evidence": {
+    "moved": 261,
+    "dropped": 318,
+    "added": 410,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.36
+   }
+  },
+  "78433H667": {
+   "cusip": "78433H576",
+   "issuer": "NEOS ETF TRUST",
+   "first_reported": "2025-03-31",
+   "evidence": {
+    "moved": 43,
+    "dropped": 56,
+    "added": 51,
+    "share_ratio": 0.5,
+    "ratio_agreement": 0.58
+   }
+  },
+  "811292200": {
+   "cusip": "811292309",
+   "issuer": "SCYNEXIS INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 23,
+    "dropped": 34,
+    "added": 33,
+    "share_ratio": 0.12,
+    "ratio_agreement": 0.48
+   }
+  },
+  "811916105": {
+   "cusip": "811927102",
+   "issuer": "SEABRIDGE GOLD INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 118,
+    "dropped": 147,
+    "added": 132,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "81761L102": {
+   "cusip": "81761L201",
+   "issuer": "SERVICE PPTYS TR",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 116,
+    "dropped": 165,
+    "added": 154,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.49
+   }
+  },
+  "829226109": {
+   "cusip": "829242106",
+   "issuer": "SINCLAIR INC",
+   "first_reported": "2023-06-30",
+   "evidence": {
+    "moved": 81,
+    "dropped": 113,
+    "added": 106,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.4
+   }
+  },
+  "82981J109": {
+   "cusip": "82981J851",
+   "issuer": "SITE CTRS CORP",
+   "first_reported": "2024-09-30",
+   "evidence": {
+    "moved": 144,
+    "dropped": 164,
+    "added": 169,
+    "share_ratio": 0.25,
+    "ratio_agreement": 0.56
+   }
+  },
+  "83066P200": {
+   "cusip": "83066P309",
+   "issuer": "SKILLSOFT CORP",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 27,
+    "dropped": 37,
+    "added": 27,
+    "share_ratio": 0.05,
+    "ratio_agreement": 0.35
+   }
+  },
+  "836144105": {
+   "cusip": "836144303",
+   "issuer": "SOURCE CAPITAL",
+   "first_reported": "2025-03-31",
+   "evidence": {
+    "moved": 32,
+    "dropped": 43,
+    "added": 38,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.72
+   }
+  },
+  "840441109": {
+   "cusip": "84472E102",
+   "issuer": "SOUTHSTATE BK CORP",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 288,
+    "dropped": 353,
+    "added": 360,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.61
+   }
+  },
+  "86800U104": {
+   "cusip": "86800U302",
+   "issuer": "SUPER MICRO COMPUTER INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 309,
+    "dropped": 497,
+    "added": 465,
+    "share_ratio": 10.0,
+    "ratio_agreement": 0.29
+   }
+  },
+  "876511106": {
+   "cusip": "89472Y107",
+   "issuer": "TREKOR METALS LTD",
+   "first_reported": "2026-06-30",
+   "note": "Taseko Mines renamed Trekor Metals",
+   "source": "https://www.sec.gov/Archives/edgar/data/0000878518/000117184326004286/exh_991.htm",
+   "evidence": {
+    "moved": 125,
+    "dropped": 169,
+    "added": 147,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "87874R100": {
+   "cusip": "87874R308",
+   "issuer": "TECHTARGET INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 86,
+    "dropped": 111,
+    "added": 95,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.63
+   }
+  },
+  "881624209": {
+   "cusip": "M8769Q102",
+   "issuer": "TEVA PHARMACEUTICAL INDS LTD",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 386,
+    "dropped": 533,
+    "added": 475,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.54
+   }
+  },
+  "884903709": {
+   "cusip": "884903808",
+   "issuer": "THOMSON REUTERS CORP",
+   "first_reported": "2023-06-30",
+   "evidence": {
+    "moved": 240,
+    "dropped": 294,
+    "added": 275,
+    "share_ratio": 0.96,
+    "ratio_agreement": 0.67
+   }
+  },
+  "884903808": {
+   "cusip": "884903881",
+   "issuer": "THOMSON REUTERS CORP",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 270,
+    "dropped": 351,
+    "added": 314,
+    "share_ratio": 0.98,
+    "ratio_agreement": 0.46
+   }
+  },
+  "88583P104": {
+   "cusip": "88583P203",
+   "issuer": "374WATER INC",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 30,
+    "dropped": 48,
+    "added": 34,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.63
+   }
+  },
+  "88636J444": {
+   "cusip": "88636X880",
+   "issuer": "TIDAL TRUST II",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 37,
+    "dropped": 60,
+    "added": 47,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.39
+   }
+  },
+  "89151E109": {
+   "cusip": "F92124100",
+   "issuer": "TOTALENERGIES SE",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 485,
+    "dropped": 617,
+    "added": 632,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.65
+   }
+  },
+  "89788C104": {
+   "cusip": "89790E106",
+   "issuer": "TRULIEVE CANNABIS CORP",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 86,
+    "dropped": 106,
+    "added": 131,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.69
+   }
+  },
+  "90137F301": {
+   "cusip": "90137F400",
+   "issuer": "22ND CENTY GROUP INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 21,
+    "dropped": 29,
+    "added": 24,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.25
+   }
+  },
+  "904767704": {
+   "cusip": "904767803",
+   "issuer": "UNILEVER PLC",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 826,
+    "dropped": 938,
+    "added": 896,
+    "share_ratio": 0.89,
+    "ratio_agreement": 0.69
+   }
+  },
+  "91325V108": {
+   "cusip": "912932100",
+   "issuer": "UNITI GROUP LLC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 158,
+    "dropped": 234,
+    "added": 199,
+    "share_ratio": 0.6,
+    "ratio_agreement": 0.45
+   }
+  },
+  "91544A109": {
+   "cusip": "91544A208",
+   "issuer": "UPLAND SOFTWARE INC",
+   "first_reported": "2026-06-30",
+   "evidence": {
+    "moved": 21,
+    "dropped": 35,
+    "added": 22,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.48
+   }
+  },
+  "91702V101": {
+   "cusip": "91703D100",
+   "issuer": "URANIUM RTY CORP",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 52,
+    "dropped": 82,
+    "added": 86,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.52
+   }
+  },
+  "92763M105": {
+   "cusip": "927959106",
+   "issuer": "VIPER ENERGY INC CL A",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 116,
+    "dropped": 142,
+    "added": 142,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.5
+   }
+  },
+  "927959106": {
+   "cusip": "64361Q101",
+   "issuer": "VIPER ENERGY INC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 241,
+    "dropped": 279,
+    "added": 336,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.37
+   }
+  },
+  "92859G202": {
+   "cusip": "92859G608",
+   "issuer": "VIZSLA SILVER CORP",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 20,
+    "dropped": 27,
+    "added": 32,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.63
+   }
+  },
+  "929033108": {
+   "cusip": "929033207",
+   "issuer": "VOR BIOPHARMA INC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 20,
+    "dropped": 27,
+    "added": 30,
+    "share_ratio": 0.05,
+    "ratio_agreement": 0.25
+   }
+  },
+  "92932M101": {
+   "cusip": "G98196101",
+   "issuer": "WNS HLDGS LTD",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 102,
+    "dropped": 149,
+    "added": 122,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.46
+   }
+  },
+  "98138J305": {
+   "cusip": "98138J404",
+   "issuer": "WORKHORSE GROUP INC",
+   "first_reported": "2025-03-31",
+   "note": "Workhorse Group reverse split",
+   "evidence": {
+    "moved": 49,
+    "dropped": 67,
+    "added": 52,
+    "share_ratio": 0.12,
+    "ratio_agreement": 0.12
+   }
+  },
+  "98138J404": {
+   "cusip": "98138J503",
+   "issuer": "WORKHORSE GROUP INC",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 45,
+    "dropped": 56,
+    "added": 59,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.27
+   }
+  },
+  "9837FR100": {
+   "cusip": "9837FR209",
+   "issuer": "SPRUCE POWER HOLDING CORP",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 22,
+    "dropped": 36,
+    "added": 25,
+    "share_ratio": 0.12,
+    "ratio_agreement": 0.62
+   }
+  },
+  "G0250X107": {
+   "cusip": "G0250X149",
+   "issuer": "AMCOR PLC",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 347,
+    "dropped": 495,
+    "added": 492,
+    "share_ratio": 0.2,
+    "ratio_agreement": 0.42
+   }
+  },
+  "G16250105": {
+   "cusip": "G17434104",
+   "issuer": "BROOKFIELD WEALTH SOL LTD",
+   "first_reported": "2024-09-30",
+   "note": "Brookfield Reinsurance renamed Brookfield Wealth Solutions",
+   "evidence": {
+    "moved": 54,
+    "dropped": 69,
+    "added": 71,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "G16962105": {
+   "cusip": "H11356104",
+   "issuer": "BUNGE GLOBAL SA",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 328,
+    "dropped": 405,
+    "added": 391,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.62
+   }
+  },
+  "G2717B108": {
+   "cusip": "G2717C106",
+   "issuer": "CUSHMAN AND WAKEFIELD LTD",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 187,
+    "dropped": 218,
+    "added": 228,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.51
+   }
+  },
+  "G2891G204": {
+   "cusip": "25520W107",
+   "issuer": "DIVERSIFIED ENERGY CO",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 87,
+    "dropped": 108,
+    "added": 116,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.47
+   }
+  },
+  "G3421J106": {
+   "cusip": "31488V107",
+   "issuer": "FERGUSON ENTERPRISES INC",
+   "first_reported": "2024-09-30",
+   "evidence": {
+    "moved": 399,
+    "dropped": 475,
+    "added": 515,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.53
+   }
+  },
+  "G39108108": {
+   "cusip": "G39104107",
+   "issuer": "GATES INDL CORP LTD",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 239,
+    "dropped": 282,
+    "added": 293,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.57
+   }
+  },
+  "G4766E116": {
+   "cusip": "45579U109",
+   "issuer": "INDIVIOR PHARMACEUTICALS INC",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 146,
+    "dropped": 184,
+    "added": 211,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.4
+   }
+  },
+  "G5005R107": {
+   "cusip": "46990A102",
+   "issuer": "JAMES RIV GROUP LTD COM SHS",
+   "first_reported": "2025-12-31",
+   "evidence": {
+    "moved": 63,
+    "dropped": 73,
+    "added": 77,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.52
+   }
+  },
+  "G5269C101": {
+   "cusip": "G52694109",
+   "issuer": "KINIKSA PHARMACEUTICALS INTL",
+   "first_reported": "2024-06-30",
+   "evidence": {
+    "moved": 76,
+    "dropped": 102,
+    "added": 92,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "G5480U104": {
+   "cusip": "G61188101",
+   "issuer": "LIBERTY GLOBAL LTD",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 122,
+    "dropped": 175,
+    "added": 140,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.45
+   }
+  },
+  "G5480U120": {
+   "cusip": "G61188127",
+   "issuer": "LIBERTY GLOBAL LTD",
+   "first_reported": "2023-12-31",
+   "evidence": {
+    "moved": 165,
+    "dropped": 200,
+    "added": 193,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.57
+   }
+  },
+  "G5S37H101": {
+   "cusip": "G5T40M104",
+   "issuer": "MAREX GROUP LTD",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 137,
+    "dropped": 159,
+    "added": 193,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.49
+   }
+  },
+  "G6095L109": {
+   "cusip": "G3265R107",
+   "issuer": "APTIV PLC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 376,
+    "dropped": 542,
+    "added": 428,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.3
+   }
+  },
+  "G8232Y101": {
+   "cusip": "706915105",
+   "issuer": "PENGUIN SOLUTIONS INC",
+   "first_reported": "2025-09-30",
+   "evidence": {
+    "moved": 114,
+    "dropped": 132,
+    "added": 180,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.39
+   }
+  },
+  "G87264100": {
+   "cusip": "87877F103",
+   "issuer": "TECNOGLASS HOLDINGS INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 76,
+    "dropped": 109,
+    "added": 113,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.46
+   }
+  },
+  "H84989104": {
+   "cusip": "G87052109",
+   "issuer": "TE CONNECTIVITY PLC",
+   "first_reported": "2024-09-30",
+   "evidence": {
+    "moved": 594,
+    "dropped": 724,
+    "added": 656,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.65
+   }
+  },
+  "L7579L106": {
+   "cusip": "71385M107",
+   "issuer": "PERIMETER SOLUTIONS INC",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 127,
+    "dropped": 143,
+    "added": 157,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.53
+   }
+  },
+  "N01045108": {
+   "cusip": "N01045207",
+   "issuer": "AFFIMED N V",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 32,
+    "dropped": 50,
+    "added": 33,
+    "share_ratio": 0.1,
+    "ratio_agreement": 0.68
+   }
+  },
+  "N22717107": {
+   "cusip": "21867A105",
+   "issuer": "CORE LABORATORIES INC",
+   "first_reported": "2023-06-30",
+   "evidence": {
+    "moved": 83,
+    "dropped": 105,
+    "added": 109,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.59
+   }
+  },
+  "N3144W105": {
+   "cusip": "G3314M109",
+   "issuer": "EXPRO LTD",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 112,
+    "dropped": 130,
+    "added": 144,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.52
+   }
+  },
+  "N72482123": {
+   "cusip": "N72482149",
+   "issuer": "QIAGEN NV",
+   "first_reported": "2024-03-31",
+   "evidence": {
+    "moved": 153,
+    "dropped": 188,
+    "added": 196,
+    "share_ratio": 0.97,
+    "ratio_agreement": 0.39
+   }
+  },
+  "N72482149": {
+   "cusip": "N72482206",
+   "issuer": "QIAGEN NV",
+   "first_reported": "2025-03-31",
+   "evidence": {
+    "moved": 185,
+    "dropped": 235,
+    "added": 216,
+    "share_ratio": 0.97,
+    "ratio_agreement": 0.44
+   }
+  },
+  "N72482206": {
+   "cusip": "N72482156",
+   "issuer": "QIAGEN NV",
+   "first_reported": "2026-03-31",
+   "evidence": {
+    "moved": 164,
+    "dropped": 215,
+    "added": 249,
+    "share_ratio": 0.95,
+    "ratio_agreement": 0.29
+   }
+  },
+  "Y8564W103": {
+   "cusip": "G8726T105",
+   "issuer": "TEEKAY CORPORATION LTD",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 74,
+    "dropped": 92,
+    "added": 116,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.38
+   }
+  },
+  "Y8565N300": {
+   "cusip": "G8726X106",
+   "issuer": "TEEKAY TANKERS LTD",
+   "first_reported": "2024-12-31",
+   "evidence": {
+    "moved": 83,
+    "dropped": 111,
+    "added": 127,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.41
+   }
+  },
+  "Y95308105": {
+   "cusip": "94352A104",
+   "issuer": "WAVE LIFE SCIENCES INC",
+   "first_reported": "2026-09-30",
+   "evidence": {
+    "moved": 137,
+    "dropped": 196,
+    "added": 166,
+    "share_ratio": 1.0,
+    "ratio_agreement": 0.39
+   }
+  }
+ },
+ "not_successors": [
+  {
+   "old": "19761L300",
+   "new": "19761L854",
+   "reason": "Merger of two Columbia funds"
+  },
+  {
+   "old": "20854L108",
+   "new": "218937100",
+   "reason": "Merger: CONSOL Energy combined with Arch Resources"
+  },
+  {
+   "old": "262037104",
+   "new": "457651107",
+   "reason": "Merger: Dril-Quip combined with Innovex"
+  },
+  {
+   "old": "438516106",
+   "new": "43849R105",
+   "reason": "Spin-off: Honeywell Aerospace is a new company; Honeywell itself moved to 438516205"
+  },
+  {
+   "old": "531229706",
+   "new": "047726104",
+   "reason": "Split-off: Atlanta Braves Holdings left Liberty Media"
+  },
+  {
+   "old": "531229722",
+   "new": "530909308",
+   "reason": "Split-off: Liberty Live left Liberty Media"
+  },
+  {
+   "old": "531229748",
+   "new": "530909100",
+   "reason": "Split-off: Liberty Live left Liberty Media"
+  },
+  {
+   "old": "531229888",
+   "new": "047726302",
+   "reason": "Split-off: Atlanta Braves Holdings left Liberty Media"
+  },
+  {
+   "old": "535919500",
+   "new": "53626N102",
+   "reason": "Separation of Lionsgate and Starz"
+  },
+  {
+   "old": "53680Q207",
+   "new": "53681J103",
+   "reason": "Separation: the new Lithium Americas; the old company became Lithium Americas (Argentina)"
+  },
+  {
+   "old": "53814L108",
+   "new": "G0508H110",
+   "reason": "Merger: Livent combined with Allkem to form Arcadium"
+  },
+  {
+   "old": "6706ER101",
+   "new": "6706EW100",
+   "reason": "Merger of two Nuveen funds"
+  },
+  {
+   "old": "74167P108",
+   "new": "741623102",
+   "reason": "Merger: Primo Water combined with BlueTriton"
+  },
+  {
+   "old": "825698103",
+   "new": "H00501108",
+   "reason": "Merger: Shyft Group combined with Aebi Schmidt"
+  },
+  {
+   "old": "92556H206",
+   "new": "69932A204",
+   "reason": "Merger: Paramount Global combined with Skydance"
+  },
+  {
+   "old": "928377100",
+   "new": "690045109",
+   "reason": "Separation: Vista Outdoor sold its ammunition business and left Revelyst"
+  },
+  {
+   "old": "96145D105",
+   "new": "G8267P108",
+   "reason": "Merger: WestRock combined with Smurfit Kappa"
+  },
+  {
+   "old": "98156Q108",
+   "new": "87256C101",
+   "reason": "Merger: WWE combined with UFC to form TKO"
+  },
+  {
+   "old": "G6S23K124",
+   "new": "G1281K114",
+   "reason": "SPAC warrants, not shares"
+  }
+ ]
+}

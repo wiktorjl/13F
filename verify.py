@@ -31,6 +31,7 @@ DASHBOARD_IDS = frozenset({
     "dashLogo", "dashNav", "dashPeriod", "dashMain", "dashControls", "dashSide", "dashHorizon",
     "dashTable", "dashHead", "dashRows", "dashStatus", "dashPager", "dashPrev", "dashNext",
     "dashAbout", "aboutQuarters", "aboutSpan", "aboutManagers", "aboutBuild",
+    "dashMap", "mapHorizon", "mapReadout", "mapPlot", "mapSvg", "mapTip", "mapRows", "mapMore",
 })
 
 
@@ -87,7 +88,7 @@ def audit_document(name: str, *, scripts: list[str], stylesheets: list[str],
     if audit.preloads:
         raise VerificationFailure(f"{name} contains preload links outside the static allowlist: {audit.preloads}")
     # Root-absolute references ("/dashboard.js") are how the routed document
-    # (/, /initiations, /movers, /about) reaches the same allowlisted assets. Tolerate exactly
+    # (/, /initiations, /movers, /map, /about) reaches the same allowlisted assets. Tolerate exactly
     # one leading slash: "//dashboard.js" is a protocol-relative external host.
     if ([src.removeprefix("/") for src in audit.scripts] != scripts
             or [href.removeprefix("/") for href in audit.stylesheets] != stylesheets):
@@ -180,6 +181,7 @@ def api_smoke_and_performance(
         "dashboard": ("/api/dashboard?" + urlencode({"view": "movers", "horizon": 1, "side": "gainers", "page": 1, "size": 10}), {"rows", "count", "view"}),
         "dashboard-holdings": ("/api/dashboard?" + urlencode({"view": "holdings", "page": 1, "size": 10}), {"rows", "count", "view"}),
         "dashboard-initiations": ("/api/dashboard?" + urlencode({"view": "initiations", "page": 1, "size": 10}), {"rows", "count", "view"}),
+        "map": ("/api/map", {"periods", "period", "rows"}),
         # A price sort joins prices.bars for the whole holdings universe; keep it inside the budget.
         "dashboard-price-sort": ("/api/dashboard?" + urlencode({"view": "holdings", "sort": "price", "direction": "asc", "page": 1, "size": 10}), {"rows", "count", "sort", "direction"}),
     }

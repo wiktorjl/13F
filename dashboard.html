@@ -14,6 +14,7 @@
       <a href="/" data-view="holdings">Top Holdings</a>
       <a href="/initiations" data-view="initiations">Fresh Initiations</a>
       <a href="/movers" data-view="movers">Top Movers</a>
+      <a href="/map" data-view="map">Map</a>
       <a href="/about" data-view="about">About</a>
     </nav>
     <span id="dashPeriod" class="dash-period" hidden>Holdings as of <time></time></span>
@@ -44,6 +45,30 @@
       </div>
       <div id="dashRows" class="dash-rows" role="rowgroup"></div>
     </div>
+    <section id="dashMap" class="dash-map" aria-label="Map" hidden>
+      <div class="map-controls">
+        <span class="map-key"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><circle class="map-dot up" cx="6" cy="6" r="5"/></svg>Weight up</span>
+        <span class="map-key"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><circle class="map-dot down" cx="6" cy="6" r="4"/></svg>Weight down</span>
+        <nav id="mapHorizon" class="dash-toggle dash-horizon" aria-label="Timeframe">
+          <a href="/map?horizon=1" data-horizon="1">1Q</a>
+          <a href="/map?horizon=2" data-horizon="2">2Q</a>
+          <a href="/map?horizon=3" data-horizon="3">3Q</a>
+          <a href="/map" data-horizon="4">4Q</a>
+          <a href="/map?horizon=all" data-horizon="all">All</a>
+        </nav>
+      </div>
+      <div id="mapReadout" class="map-readout" aria-live="polite"></div>
+      <div id="mapPlot" class="map-plot">
+        <svg id="mapSvg" role="img" aria-label="The largest holdings by share of managers holding them and average position size. The table below has the same values."></svg>
+        <div id="mapTip" class="map-tip" hidden></div>
+      </div>
+      <table class="map-table">
+        <thead><tr><th scope="col">Ticker</th><th scope="col" class="map-name">Name</th><th scope="col">Avg Weight</th><th scope="col">Change</th><th scope="col">From holders</th><th scope="col">From position size</th></tr></thead>
+        <tbody id="mapRows"></tbody>
+      </table>
+      <button id="mapMore" class="map-more" type="button" aria-expanded="false" hidden></button>
+      <p class="map-note">Position size moves with share price as well as with buying and selling. These are quarter-end snapshots, not trades or investment advice.</p>
+    </section>
     <p id="dashStatus" class="dash-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
     <nav id="dashPager" class="dash-pager" aria-label="Pages" hidden>
       <a id="dashPrev" href="#" rel="prev">Previous</a><a id="dashNext" href="#" rel="next">Next</a>
@@ -51,8 +76,8 @@
     <section id="dashAbout" class="dash-about" hidden>
       <h2>About</h2>
       <p>Form 13F is a quarterly report the SEC requires from institutional investment managers with at least $100 million in qualifying US equity assets. It lists a manager's long positions in exchange-traded stocks, ETFs, certain options, and convertible bonds as of the last day of the quarter. Filings are due within 45 days of quarter end, so the data is always at least six weeks old. Short positions, cash, most bonds, and most non-US holdings are not included.</p>
-      <p>This site aggregates the 13F filings the SEC publishes as bulk datasets — <span id="aboutQuarters">—</span> quarters, <span id="aboutSpan">—</span>, <span id="aboutManagers">—</span> managers in the latest quarter — into three views. Top Holdings shows each security's average portfolio weight across all managers with complete filings; non-holders count as zero, so the figure reflects both how widely a security is held and how large the positions are. Fresh Initiations counts managers that reported a security for the first time relative to the prior quarter. Top Movers shows the change in average weight over one to four quarters, split into gainers and losers.</p>
-      <p>Only filings that reconcile with the SEC's summary totals are used; amendments and restatements replace the originals. Securities without a ticker mapping are hidden by default. Prices, day and YTD changes are daily closes from Nasdaq, refreshed separately from the filings; sector labels come from the Nasdaq screener.</p>
+      <p>This site aggregates the 13F filings the SEC publishes as bulk datasets — <span id="aboutQuarters">—</span> quarters, <span id="aboutSpan">—</span>, <span id="aboutManagers">—</span> managers in the latest quarter — into four views. Top Holdings shows each security's average portfolio weight across all managers with complete filings; non-holders count as zero, so the figure reflects both how widely a security is held and how large the positions are. Fresh Initiations counts managers that reported a security for the first time relative to the prior quarter. Top Movers shows the change in average weight over one to four quarters, split into gainers and losers. Map plots the 40 largest holdings by the two parts of average weight — the share of managers holding a security and the average position among those holders — and shows how much of a change came from each.</p>
+      <p>Only filings that reconcile with the SEC's summary totals are used; amendments and restatements replace the originals. When a company's CUSIP changes, its old and new numbers count as one security. Securities without a ticker mapping are hidden by default. Prices, day and YTD changes are daily closes from Nasdaq, refreshed separately from the filings; sector labels come from the Nasdaq screener.</p>
       <p>13F data shows quarter-end snapshots, not trades. A weight change can come from price moves, splits, or a manager changing its reporting entity, not only from buying or selling. Nothing here is investment advice.</p>
       <p class="dash-build">Build <span id="aboutBuild">—</span></p>
     </section>
