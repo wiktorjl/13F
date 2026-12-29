@@ -933,6 +933,14 @@ class UIWalkthrough:
             cdp.command("Input.dispatchMouseEvent", {"type": kind, "x": target["x"], "y": target["y"],
                                                      "button": "left", "clickCount": 1})
         cdp.wait_for("map dot selection", f"new URLSearchParams(location.search).get('ticker') === {json.dumps(target['ticker'])}")
+        cdp.wait_for("map selected path", f"""(() => {{
+          const svg = document.querySelector('#mapSvg');
+          const path = svg.querySelector('.map-path');
+          const other = svg.querySelector('.map-dot:not(.active)');
+          return svg.classList.contains('picked') && svg.querySelector('.map-dot.active').dataset.ticker === {json.dumps(target['ticker'])}
+            && path.points.length > 1 && getComputedStyle(path).stroke === 'rgb(181, 0, 124)'
+            && Number(getComputedStyle(other).opacity) < 0.5;
+        }})()""")  # Its own colour, with the rest of the map faded behind it.
         cdp.click('#mapHorizon a[data-horizon="all"]')
         cdp.wait_for("map full history", "new URLSearchParams(location.search).get('horizon') === 'all' && new URLSearchParams(location.search).has('ticker')")
         if cdp.evaluate(requests) != before:
@@ -965,7 +973,23 @@ class UIWalkthrough:
                 screenshot = self.screenshot_dir / f"dashboard-{name}.png"
                 cdp.screenshot(screenshot)
                 self.screenshots[f"dashboard-{name}"] = str(screenshot.resolve())
-        self.set_viewport(1440, 1000, False)
+        # The menu and the date stay on one line even in a wider system font: macOS's is about 0.28px a letter
+        # wider than the Arial-like one used here.
+        for width in (640, 720, 1440):
+            self.set_viewport(width, 1000, False)
+            cdp.wait_for(f"{width}px menu width", f"window.innerWidth === {width}")
+            header = cdp.evaluate("""(() => {
+              const header = document.querySelector('.dash-header');
+              header.style.letterSpacing = '0.4px';
+              const links = [...document.querySelectorAll('#dashNav a')].map(link => link.getBoundingClientRect());
+              const result = {lines: new Set(links.map(rect => rect.top)).size,
+                gap: document.querySelector('#dashPeriod').getBoundingClientRect().left - links.at(-1).right,
+                overflow: document.documentElement.scrollWidth - innerWidth};
+              header.style.letterSpacing = '';
+              return result;
+            })()""")
+            if header["lines"] != 1 or header["gap"] < 12 or header["overflow"] > 0:
+                raise WalkthroughFailure(f"The menu does not fit on one line at {width}px: {header}")
         mark = len(cdp.responses)
         cdp.click('#dashNav a[data-view="holdings"]')
         cdp.wait_for_api("/api/dashboard", mark, {"view": "holdings", "page": "1"})

@@ -50,7 +50,7 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
 .dash-header {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 16px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--rule);
 }
@@ -70,11 +70,18 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
   font-size: 14px;
   white-space: nowrap;
 }
+/* Five links and the date share one 688px line, with room to spare for system fonts wider than Arial. Wrapping is
+   only a fallback for enlarged text. */
 .dash-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
+  gap: 16px;
   font-size: 14px;
+  white-space: nowrap;
+}
+/* Too narrow for the whole phrase beside the links: show the date alone, and keep the phrase for screen readers. */
+@media (min-width: 640px) and (max-width: 719.98px) {
+  .dash-period span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 .dash-nav a,
@@ -288,6 +295,7 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
 .dash-map {
   --map-up: #2B6CA3;
   --map-down: #B5532F;
+  --map-selected: #B5007C;
   padding: 0 16px 24px;
   font-size: 14px;
 }
@@ -313,7 +321,7 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
   stroke-linejoin: round;
   paint-order: stroke;
 }
-.map-plot .map-label.active { font-weight: 700; }
+.map-plot .map-label.active { fill: var(--map-selected); font-weight: 700; }
 .map-curve { fill: none; stroke: #DAD4CA; }
 .map-axis { stroke: #C9C2B8; }
 .map-trail { stroke-width: 2; stroke-linecap: round; opacity: 0.4; }
@@ -322,8 +330,15 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
 .map-ring { fill: var(--bg); }
 .map-dot.up { fill: var(--map-up); }
 .map-dot.down { fill: var(--bg); stroke: var(--map-down); stroke-width: 2; }
-.map-path { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.map-step { fill: var(--text); stroke: var(--bg); stroke-width: 1.5; }
+/* The selected security's path has a colour of its own, a pale casing where it crosses other marks, and the rest of
+   the map fades behind it once the reader has picked one. */
+.map-path, .map-casing { fill: none; stroke: var(--map-selected); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.map-casing { stroke: var(--bg); stroke-width: 7; }
+.map-step { fill: var(--bg); stroke: var(--map-selected); stroke-width: 2; }
+.map-ring.active { fill: var(--bg); stroke: var(--map-selected); stroke-width: 2.5; }
+.map-plot .picked .map-trail { opacity: 0.15; }
+.map-plot .picked .map-dot:not(.active),
+.map-plot .picked .map-label:not(.active) { opacity: 0.4; }
 .map-tip {
   position: absolute;
   width: 216px;

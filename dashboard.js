@@ -585,9 +585,9 @@ function renderMapPlot(items, active) {
       x1: x(start.holders), y1: y(start.size), x2: point.x, y2: point.y}, svg);
   }
   // Up is a filled dot and down a hollow one, so the direction never depends on colour.
-  const dot = (point, radius) => {
-    svgElement('circle', {class: 'map-ring', cx: point.x, cy: point.y, r: radius + 1.5}, svg);
-    svgElement('circle', {class: `map-dot ${side(point.item)}`, 'data-ticker': point.item.row.ticker,
+  const dot = (point, radius, mark = '') => {
+    svgElement('circle', {class: `map-ring${mark}`, cx: point.x, cy: point.y, r: radius + (mark ? 3 : 1.5)}, svg);
+    svgElement('circle', {class: `map-dot ${side(point.item)}${mark}`, 'data-ticker': point.item.row.ticker,
       cx: point.x, cy: point.y, r: side(point.item) === 'up' ? radius : radius - 1}, svg);
   };
   const activePoint = mapPoints.find(point => point.item === active);
@@ -596,36 +596,55 @@ function renderMapPlot(items, active) {
   // Labels take the first free spot around their dot, largest holdings first; one that fits nowhere is left to the
   // tooltip and the table.
   const taken = mapPoints.map(point => [point.x - 6, point.y - 6, point.x + 6, point.y + 6]);
-  const place = (px, py, text, className, force = false) => {
+  const place = (px, py, text, className, force = false, pad = 0) => {
     const w = text.length * 8.6;
-    for (const [dx, dy] of [[9, 4], [-9 - w, 4], [-w / 2, -9], [-w / 2, 18], [6, -8], [6, 16], [-6 - w, -8], [-6 - w, 16]]) {
-      const spot = [px + dx, py + dy - 10, px + dx + w, py + dy + 2];
-      const free = spot[0] >= box.left - 2 && spot[2] <= box.right + 4 && spot[1] >= box.top - 4 && spot[3] <= box.bottom
-        && !taken.some(other => spot[0] < other[2] && spot[2] > other[0] && spot[1] < other[3] && spot[3] > other[1]);
-      if (!free) continue;
-      taken.push(spot);
-      const left = dx < 0 && dy === 4 || dx === -6 - w;
-      svgElement('text', {class: className, y: py + dy, x: left ? spot[2] : dx === -w / 2 ? px : spot[0],
-        'text-anchor': left ? 'end' : dx === -w / 2 ? 'middle' : 'start'}, svg, text);
-      return;
+    // A label that must appear looks further out before it settles for covering something.
+    for (const reach of force ? [pad, pad + 8, pad + 16, pad + 24] : [pad]) {
+      const near = 6 + reach;
+      for (const [dx, dy, anchor] of [[9 + reach, 4, 'start'], [-9 - reach - w, 4, 'end'], [-w / 2, -9 - reach, 'middle'],
+        [-w / 2, 18 + reach, 'middle'], [near, -8 - reach, 'start'], [near, 16 + reach, 'start'],
+        [-near - w, -8 - reach, 'end'], [-near - w, 16 + reach, 'end']]) {
+        const spot = [px + dx, py + dy - 10, px + dx + w, py + dy + 2];
+        const free = spot[0] >= box.left - 2 && spot[2] <= box.right + 4 && spot[1] >= box.top - 4 && spot[3] <= box.bottom
+          && !taken.some(other => spot[0] < other[2] && spot[2] > other[0] && spot[1] < other[3] && spot[3] > other[1]);
+        if (!free) continue;
+        taken.push(spot);
+        svgElement('text', {class: className, y: py + dy, x: anchor === 'end' ? spot[2] : anchor === 'middle' ? px : spot[0],
+          'text-anchor': anchor}, svg, text);
+        return;
+      }
     }
-    if (force) svgElement('text', {class: className, x: px + 9, y: py - 9}, svg, text);
+    if (!force) return;
+    taken.push([px + 9 + pad, py - 19 - pad, px + 9 + pad + w, py - 7 - pad]);
+    svgElement('text', {class: className, x: px + 9 + pad, y: py - 9 - pad}, svg, text);
   };
 
   // The active security's whole path, quarter by quarter.
   const path = active.row.series.map((pair, index) => ({index, value: mapValue(pair)}))
     .filter(({value}) => value && value.holders >= xMin && value.size >= yMin && value.size <= yMax)
     .map(({index, value}) => ({index, x: x(value.holders), y: y(value.size)}));
-  svgElement('polyline', {class: 'map-path', points: path.map(point => `${point.x},${point.y}`).join(' ')}, svg);
+  svg.classList.toggle('picked', active.row.ticker === state.ticker);
+  for (const layer of ['map-casing', 'map-path']) {
+    svgElement('polyline', {class: layer, points: path.map(point => `${point.x},${point.y}`).join(' ')}, svg);
+  }
   path.slice(0, -1).forEach((point, order) => svgElement('circle', {class: 'map-step', cx: point.x, cy: point.y,
-    r: order === 0 || point.index === mapStart() ? 4 : 2.5}, svg));
-  dot(activePoint, 7);
-  place(activePoint.x, activePoint.y, active.row.ticker, 'map-label active', true);
-  path.forEach(point => taken.push([point.x - 4, point.y - 4, point.x + 4, point.y + 4]));
+    r: order === 0 || point.index === mapStart() ? 5 : 3}, svg));
+  dot(activePoint, 7, ' active');
+  // Keep every label off the path itself, not only off its quarters.
+  path.slice(1).forEach((point, index) => {
+    const before = path[index];
+    const steps = Math.ceil(Math.hypot(point.x - before.x, point.y - before.y) / 6);
+    for (let step = 0; step <= steps; step += 1) {
+      const px = before.x + (point.x - before.x) * step / (steps || 1);
+      const py = before.y + (point.y - before.y) * step / (steps || 1);
+      taken.push([px - 3, py - 3, px + 3, py + 3]);
+    }
+  });
+  place(activePoint.x, activePoint.y, active.row.ticker, 'map-label active', true, 4);
   const quarter = (point) => fmtQuarter(state.map.periods[point.index].period_date);
-  if (path.length > 1) place(path[0].x, path[0].y, quarter(path[0]), 'map-label', true);
+  if (path.length > 1) place(path[0].x, path[0].y, quarter(path[0]), 'map-label active', true, 2);
   const from = path.find((point, order) => order > 0 && order < path.length - 1 && point.index === mapStart());
-  if (from && Math.hypot(from.x - activePoint.x, from.y - activePoint.y) > 26) place(from.x, from.y, quarter(from), 'map-label');
+  if (from && Math.hypot(from.x - activePoint.x, from.y - activePoint.y) > 26) place(from.x, from.y, quarter(from), 'map-label active', false, 2);
   for (const point of mapPoints) {
     if (point !== activePoint) place(point.x, point.y, point.item.row.ticker, 'map-label');
   }
