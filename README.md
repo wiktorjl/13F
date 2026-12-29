@@ -111,7 +111,7 @@ If using a separate cache, add `ARCHIVE_DIR` with its absolute path to `~/.confi
 
 ### Daily checks beside the Docker deployment
 
-`compose.filings.yml` runs the updater as its own container, separate from the web service. It reuses the `13f-dashboard:latest` image and the same data directory, checks once a day, and retries hourly after a failure. Archives are cached in `data/archives`. The web container keeps serving the old snapshot until the new one passes validation and needs no restart afterwards. Put `compose.filings.yml`, `refresh_filings.py`, and `build_database.py` in one directory on the host, with a `.env` beside them:
+`compose.filings.yml` runs the updater as its own container, separate from the web service. It reuses the `13f-dashboard:latest` image and the same data directory, checks once a day, and retries hourly after a failure. Archives are cached in `data/archives`. The web container keeps serving the old snapshot until the new one passes validation and needs no restart afterwards. A second container, `prices`, refreshes `data/prices.sqlite` when it starts and then at 02:30 UTC every day; after a failure the existing prices stay in place and it tries again in six hours. Put `compose.filings.yml`, `refresh_filings.py`, `build_database.py`, and `refresh_fund_signals.py` in one directory on the host, with a `.env` beside them:
 
 ```bash
 DASHBOARD_DATA_DIR=/absolute/path/to/13F/data
@@ -124,7 +124,7 @@ docker compose -f compose.filings.yml up -d
 docker compose -f compose.filings.yml logs -f updater
 ```
 
-The two scripts are mounted from that directory, so copy them again whenever `SCHEMA_VERSION` changes; the updater refuses to run against a database with a different schema. The replaced snapshot stays at `data/13f.previous.sqlite`. To roll back, stop the updater first (it would otherwise republish the pending quarter), then rename that file to `data/13f.sqlite`.
+The scripts are mounted from that directory, so copy them again when they change, and always when `SCHEMA_VERSION` does; the updater refuses to run against a database with a different schema. The replaced snapshot stays at `data/13f.previous.sqlite`. To roll back, stop the updater first (it would otherwise republish the pending quarter), then rename that file to `data/13f.sqlite`.
 
 ## Data sources and refresh
 
@@ -132,13 +132,14 @@ Everything under `data/` is derived from, or cached for, the archives. Five inpu
 
 **Filings → `data/13f.sqlite`.** `make filings` obtains the SEC’s `*_form13f.zip` bulk datasets as described in [Automatic filing updates](#automatic-filing-updates). `python3 server.py` builds the database on first run and rebuilds whenever an archive or any JSON input below changes (identity is a content hash, not a timestamp); `python3 build_database.py --force` rebuilds on demand (roughly ten minutes, about 1 GB of RAM). Besides the dashboard rollups the build still materializes older per-security and per-manager change rollups and honours `data/starred_funds.json` (every listed CIK must exist in the archives or the build fails); the dashboard reads neither, and they are left in place because removing them is a schema bump and a full rebuild.
 
-**Prices → `data/prices.sqlite`.** Daily closes from Nasdaq's [Historical Quotes interface](https://www.nasdaq.com/market-activity/quotes/historical), covering every security with a non-blank ticker (about 1,645 symbols including ETFs, which are fetched through Nasdaq's ETF route). The cached closes are retrospectively split-adjusted. Refresh with:
+**Prices → `data/prices.sqlite`.** Daily closes from Nasdaq's [Historical Quotes interface](https://www.nasdaq.com/market-activity/quotes/historical), covering every security with a non-blank ticker (about 2,300 symbols including ETFs, which are fetched through Nasdaq's ETF route). Nasdaq does not list some of them, mostly over-the-counter and delisted securities, and those rows show `—`. The cached closes are retrospectively split-adjusted. Refresh with:
 
 ```bash
-make signals
+make prices     # prices only
+make signals    # prices, plus a data/fund_signals.sqlite sidecar that the dashboard does not read
 ```
 
-The refresh writes `data/prices.sqlite` atomically (and, as a by-product, a `data/fund_signals.sqlite` sidecar that the dashboard does not read). It needs the main database to exist and needs network; HTTP requests never fetch market data, and a refreshed cache is picked up on the next request without a restart.
+The refresh writes `data/prices.sqlite` atomically. It asks for one symbol at a time, because Nasdaq refuses every request for a while after a burst, so a full refresh can take an hour. If Nasdaq does refuse, it waits up to three times before giving up. Symbols that already have the latest close are skipped, so running it again on the same day only fills gaps, and a result that prices noticeably fewer symbols never replaces the existing cache. It needs the main database to exist and needs network; HTTP requests never fetch market data, and a refreshed cache is picked up on the next request without a restart.
 
 **Sectors and market caps → `data/sectors.json`, `data/market_caps.json`.** One download of the [Nasdaq Stock Screener](https://www.nasdaq.com/market-activity/stocks/screener) merged with the [Nasdaq ETF Screener](https://www.nasdaq.com/market-activity/etf/screener) (ETFs receive the sector `ETF`; stock names are cleaned of `Common Stock`-style suffixes). The dashboard uses `sectors.json` for names and sectors; `market_caps.json` is a hash-tracked build input the dashboard does not read. Both are snapshot data as of retrieval, and a change to either invalidates the database:
 

@@ -37,3 +37,37 @@ services:
       interval: 5m
       timeout: 10s
       retries: 3
+
+  # Daily closes for the Price, Day, and YTD columns.
+  prices:
+    image: 13f-dashboard:latest
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    group_add:
+      - "${DASHBOARD_DATA_GID:?Set the group ID of the data directory}"
+    volumes:
+      - "${DASHBOARD_DATA_DIR:?Set the absolute path to the dashboard data}:/app/data"
+      - ./refresh_fund_signals.py:/app/refresh_fund_signals.py:ro
+    cpus: 0.5
+    mem_limit: 1g
+    entrypoint: ["/bin/sh", "-c"]
+    # After a success, sleep until the next 02:30 UTC, well past the US close.
+    command:
+      - |
+        while true; do
+          if python3 -u refresh_fund_signals.py --prices-only; then
+            touch /tmp/last-success
+            sleep $$(( (95400 - $$(date -u +%s) % 86400) % 86400 ))
+          else
+            echo "Price refresh failed. The existing prices stay in place. Retrying in six hours." >&2
+            sleep 21600
+          fi
+        done
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/last-success').st_mtime > 129600)"]
+      start_period: 3h
+      interval: 5m
+      timeout: 10s
+      retries: 3

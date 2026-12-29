@@ -1,7 +1,10 @@
-.PHONY: verify verify-fast verify-ci test browser signals filings check-filings cusip-changes docker-build docker-run
+.PHONY: verify verify-fast verify-ci test browser signals prices filings check-filings cusip-changes docker-build docker-run
 
 signals:
 	python3 refresh_fund_signals.py
+
+prices:
+	python3 refresh_fund_signals.py --prices-only
 
 check-filings:
 	python3 refresh_filings.py --check

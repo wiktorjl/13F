@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -103,6 +104,73 @@ class SignalHelperTests(unittest.TestCase):
                 signals.fetch_history("AAPL", "2026-08-17", "2026-08-26", retries=2)
         self.assertEqual([url.count("assetclass=stocks") for url in requested], [1, 1])
         self.assertEqual(sleep.call_count, 1)
+
+    def test_definite_answers_are_not_retried(self) -> None:
+        unknown = FakeResponse({"data": None, "status": {
+            "rCode": 400, "bCodeMessage": [{"code": 1001, "errorMessage": "Symbol not exists."}]}})
+        with mock.patch.object(signals, "urlopen", return_value=unknown) as urlopen:
+            with self.assertRaisesRegex(RuntimeError, "not listed"):
+                signals.fetch_history("AASP", "2026-08-17", "2026-08-26")
+        self.assertEqual(urlopen.call_count, 2)
+        for code in (403, 429):
+            refuse = mock.Mock(side_effect=HTTPError("url", code, "refused", {}, None))
+            with self.subTest(code=code), mock.patch.object(signals, "urlopen", refuse):
+                with self.assertRaises(signals.SourceBlocked):
+                    signals.fetch_history("AAPL", "2026-08-17", "2026-08-26")
+                self.assertEqual(refuse.call_count, 1)
+
+    def test_fetch_pauses_while_everything_is_refused(self) -> None:
+        blocked = signals.SourceBlocked("refused")
+        rows = [("2026-08-26", 1.0)]
+        with mock.patch.object(signals.time, "sleep") as sleep, mock.patch("builtins.print"):
+            # The probe is refused too, so the symbol is tried again after a pause.
+            with mock.patch.object(signals, "fetch_history", side_effect=[blocked, blocked, rows]):
+                self.assertEqual(signals.fetch_patiently("MSFT", "a", "b", "AAPL"), rows)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [signals.BLOCK_PAUSES[0]])
+            sleep.reset_mock()
+            # The probe answers, so only this symbol is refused.
+            with mock.patch.object(signals, "fetch_history", side_effect=[blocked, rows]):
+                with self.assertRaisesRegex(RuntimeError, "refused"):
+                    signals.fetch_patiently("MSFT", "a", "b", "AAPL")
+            sleep.assert_not_called()
+            with mock.patch.object(signals, "fetch_history", side_effect=blocked):
+                with self.assertRaises(signals.SourceBlocked):
+                    signals.fetch_patiently("MSFT", "a", "b", "AAPL")
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], list(signals.BLOCK_PAUSES))
+
+    def test_refresh_resumes_and_never_replaces_a_fuller_cache(self) -> None:
+        available = {"AAPL", "MSFT"}
+        last, fetched = "2026-08-25", []
+
+        def fetch(ticker, start, _end, retries=3):
+            if ticker not in available:
+                raise RuntimeError(f"{ticker}: unavailable")
+            if start == "2025-06-30":  # the fixture's first period, not the mark-date probe
+                fetched.append(ticker)
+            return [(last, 100.0)]
+
+        with temporary_fixture() as database, tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "prices.sqlite"
+
+            def refresh():
+                fetched.clear()
+                return signals.refresh_prices(database, cache, {})
+
+            with (mock.patch.object(signals, "fetch_history", fetch),
+                  mock.patch.object(signals.time, "sleep"), mock.patch("builtins.print")):
+                self.assertEqual(refresh(), (last, 4, 2))
+                available |= {"NVDA", "TSLA"}
+                self.assertEqual(refresh(), (last, 4, 4))
+                self.assertEqual(fetched, ["NVDA", "TSLA"])
+                # A new close fetches everything again, and a thin result is rejected.
+                last = "2026-08-26"
+                available -= {"NVDA"}
+                before = cache.read_bytes()
+                with self.assertRaisesRegex(ValueError, "keeping the cache"):
+                    refresh()
+                self.assertEqual(fetched, ["AAPL", "MSFT", "TSLA"])
+                self.assertEqual(cache.read_bytes(), before)
+                self.assertEqual(list(Path(directory).iterdir()), [cache])
 
     def test_price_targets_add_display_tier_tickers(self) -> None:
         with temporary_fixture() as database:

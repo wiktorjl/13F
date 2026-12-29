@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import bisect
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing, contextmanager
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
 import fcntl
@@ -26,6 +25,7 @@ import sqlite3
 import statistics
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -49,6 +49,13 @@ ASSET_CLASSES = ("stocks", "etf")
 METRIC_VERSION = "post_disclosure_signal_v1"
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MIN_PRICE_SYMBOLS = 250
+# Nasdaq refuses every request for a while after too many. Ask for one symbol at
+# a time, and wait out a refusal instead of adding to it.
+REQUEST_DELAY = 0.5
+BLOCK_STATUSES = frozenset({403, 429})
+BLOCK_PAUSES = (900, 1800, 3600)
+# A refresh may not replace a cache that priced noticeably more of the same symbols.
+MIN_COVERAGE_RATIO = 0.9
 RANK_MIN_EVENTS = 10
 RANK_MIN_COVERAGE = 80.0
 RANK_MIN_EFFECTIVE_BETS = 5.0
@@ -226,12 +233,20 @@ def fetch_history_payload(url: str) -> dict:
         url,
         headers={
             "Accept": "application/json, text/plain, */*",
-            "User-Agent": "Mozilla/5.0 (compatible; 13F-Explorer/1.0)",
+            "User-Agent": "Mozilla/5.0 (compatible; market-data-cache/1.0)",
         },
     )
     with urlopen(request, timeout=45) as response:
         payload = json.loads(read_limited(response).decode("utf-8"))
     return payload if isinstance(payload, dict) else {}
+
+
+class SourceBlocked(Exception):
+    """Nasdaq is refusing requests, as opposed to not knowing a symbol."""
+
+
+class UnknownSymbol(RuntimeError):
+    """Neither the stock nor the ETF route lists the symbol."""
 
 
 def fetch_history(ticker: str, from_date: str, to_date: str, retries: int = 3) -> list[tuple[str, float]]:
@@ -240,6 +255,7 @@ def fetch_history(ticker: str, from_date: str, to_date: str, retries: int = 3) -
     for attempt in range(retries):
         try:
             payload: dict | None = None
+            unknown = 0
             for url in urls:
                 # A non-success status (e.g. "Symbol not exists." under
                 # assetclass=stocks) falls through to the next asset class;
@@ -248,6 +264,9 @@ def fetch_history(ticker: str, from_date: str, to_date: str, retries: int = 3) -
                 if candidate.get("status", {}).get("rCode") == 200:
                     payload = candidate
                     break
+                unknown += "Symbol not exists" in json.dumps(candidate.get("status"))
+            if unknown == len(urls):
+                raise UnknownSymbol(f"{ticker}: not listed by Nasdaq")
             if payload is None:
                 raise ValueError("Nasdaq returned a non-success status")
             rows = ((payload.get("data") or {}).get("tradesTable") or {}).get("rows") or []
@@ -263,7 +282,11 @@ def fetch_history(ticker: str, from_date: str, to_date: str, retries: int = 3) -
                 if close is not None and from_date <= price_date <= to_date:
                     parsed[price_date] = close
             return sorted(parsed.items())
+        except UnknownSymbol:  # a definite answer, so asking again is pointless
+            raise
         except Exception as exc:  # retry network and response-shape failures alike
+            if isinstance(exc, HTTPError) and exc.code in BLOCK_STATUSES:
+                raise SourceBlocked(f"{ticker}: {exc}") from exc
             last_error = exc
             if attempt + 1 < retries:
                 time.sleep(0.75 * (2 ** attempt))
@@ -362,8 +385,34 @@ def requested_mark_count(con: sqlite3.Connection, mark_date: str) -> int:
     ).fetchone()[0])
 
 
+def fetch_patiently(
+    ticker: str, from_date: str, to_date: str, probe_symbol: str
+) -> list[tuple[str, float]]:
+    """Fetch one symbol, pausing while Nasdaq refuses everything.
+
+    A refusal of one symbol while the probe still answers is that symbol's own
+    failure (RuntimeError). When the pauses run out, SourceBlocked ends the
+    refresh and the existing cache stays in place.
+    """
+    for pause in (*BLOCK_PAUSES, None):
+        try:
+            return fetch_history(ticker, from_date, to_date)
+        except SourceBlocked as blocked:
+            try:
+                fetch_history(probe_symbol, to_date, to_date, retries=1)
+            except (RuntimeError, SourceBlocked):
+                pass
+            else:
+                raise RuntimeError(str(blocked)) from blocked
+            if pause is None:
+                raise
+            print(f"  Nasdaq is refusing requests; waiting {pause // 60} minutes", flush=True)
+            time.sleep(pause)
+    raise AssertionError("unreachable")
+
+
 def refresh_prices(
-    main_db: Path, price_db: Path, trusted: dict[str, str], workers: int
+    main_db: Path, price_db: Path, trusted: dict[str, str], delay: float = REQUEST_DELAY
 ) -> tuple[str, int, int]:
     with closing(sqlite3.connect(sqlite_uri(main_db), uri=True)) as source:
         symbols, earliest, display_count = price_targets(source, trusted)
@@ -390,52 +439,59 @@ def refresh_prices(
         with closing(sqlite3.connect(temporary)) as prices:
             prices.executescript(PRICE_SCHEMA)
             set_requested_symbols(prices, symbols)
+            previous = prices.execute("SELECT value FROM metadata WHERE key='mark_date'").fetchone()
+            previous_count = requested_mark_count(prices, previous[0]) if previous else 0
+            # Every fetch replaces a symbol's whole window, so a later split restates all of
+            # its closes. Symbols already at the mark are skipped, which lets a repeat run on
+            # the same day fill gaps without asking for everything again.
+            pending = [row[0] for row in prices.execute(
+                """SELECT symbol FROM requested_symbols r WHERE NOT EXISTS (
+                  SELECT 1 FROM bars b WHERE b.symbol=r.symbol AND b.price_date=?)
+                ORDER BY symbol""", (mark_date,))]
             failures: list[str] = []
-            completed = 0
             print(
-                f"Refreshing {len(symbols):,} symbols ({display_count:,} display-tier) "
+                f"Refreshing {len(pending):,} of {len(symbols):,} symbols ({display_count:,} display-tier) "
                 f"from {earliest} through {mark_date}…",
                 flush=True,
             )
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(fetch_history, ticker, earliest, mark_date): ticker
-                    for ticker in sorted(symbols)
-                }
-                for future in as_completed(futures):
-                    ticker = futures[future]
-                    try:
-                        rows = future.result()
-                        if rows:
-                            # A successful response is authoritative for this
-                            # window.  Replace it so corrected/removed vendor
-                            # rows cannot survive from an older cache.
-                            prices.execute(
-                                """DELETE FROM bars WHERE symbol=?
-                                AND price_date BETWEEN ? AND ?""",
-                                (ticker, earliest, mark_date),
-                            )
-                            prices.executemany(
-                                "INSERT OR REPLACE INTO bars(symbol,price_date,close) VALUES (?,?,?)",
-                                ((ticker, price_date, close) for price_date, close in rows),
-                            )
-                        else:
-                            failures.append(f"{ticker}: no rows")
-                    except Exception as exc:
-                        failures.append(str(exc))
-                    completed += 1
-                    if completed % 50 == 0 or completed == len(symbols):
-                        print(
-                            f"  {completed:,}/{len(symbols):,} symbols · {len(failures):,} unavailable",
-                            flush=True,
+            for completed, ticker in enumerate(pending, 1):
+                try:
+                    rows = fetch_patiently(ticker, earliest, mark_date, probe_symbol)
+                    if rows:
+                        # A successful response is authoritative for this
+                        # window.  Replace it so corrected/removed vendor
+                        # rows cannot survive from an older cache.
+                        prices.execute(
+                            """DELETE FROM bars WHERE symbol=?
+                            AND price_date BETWEEN ? AND ?""",
+                            (ticker, earliest, mark_date),
                         )
-                    if completed % 100 == 0:
-                        prices.commit()
+                        prices.executemany(
+                            "INSERT OR REPLACE INTO bars(symbol,price_date,close) VALUES (?,?,?)",
+                            ((ticker, price_date, close) for price_date, close in rows),
+                        )
+                    else:
+                        failures.append(f"{ticker}: no rows")
+                except RuntimeError as exc:
+                    failures.append(str(exc))
+                if completed % 50 == 0 or completed == len(pending):
+                    print(
+                        f"  {completed:,}/{len(pending):,} symbols · {len(failures):,} unavailable",
+                        flush=True,
+                    )
+                if completed % 100 == 0:
+                    prices.commit()
+                time.sleep(delay)
 
             exact_mark = requested_mark_count(prices, mark_date)
             if exact_mark < min(MIN_PRICE_SYMBOLS, max(1, len(symbols) // 2)):
                 raise ValueError(
                     f"Only {exact_mark:,} symbols have the common {mark_date} close"
+                )
+            if exact_mark < MIN_COVERAGE_RATIO * previous_count:
+                raise ValueError(
+                    f"Only {exact_mark:,} symbols have the {mark_date} close; "
+                    f"keeping the cache that priced {previous_count:,}"
                 )
             prices.execute("DELETE FROM metadata")
             metadata = {
@@ -826,10 +882,13 @@ def main() -> None:
     parser.add_argument("--price-cache", type=Path, default=PRICE_DB)
     parser.add_argument("--output", type=Path, default=OUTPUT_DB)
     parser.add_argument("--ticker-map", type=Path, default=TICKER_MAP)
-    parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--delay", type=float, default=REQUEST_DELAY,
+                        help="Seconds to wait between Nasdaq requests")
+    parser.add_argument("--prices-only", action="store_true",
+                        help="Refresh the price cache without scoring fund signals")
     args = parser.parse_args()
-    if not 1 <= args.workers <= 32:
-        parser.error("--workers must be between 1 and 32")
+    if not 0.1 <= args.delay <= 60:
+        parser.error("--delay must be between 0.1 and 60 seconds")
     output_paths = {
         "--database": args.database,
         "--price-cache": args.price_cache,
@@ -855,11 +914,12 @@ def main() -> None:
         for lock_path in sorted(set(lock_paths.values())):
             locks.enter_context(exclusive_lock(lock_path))
         mark_date, requested, priced = refresh_prices(
-            args.database, args.price_cache, trusted, args.workers
+            args.database, args.price_cache, trusted, args.delay
         )
-        build_scores(args.database, args.price_cache, args.output, trusted, mark_date)
+        if not args.prices_only:
+            build_scores(args.database, args.price_cache, args.output, trusted, mark_date)
     print(
-        f"Saved fund signals through {mark_date}: {priced:,}/{requested:,} symbols at the common close "
+        f"Saved {'prices' if args.prices_only else 'fund signals'} through {mark_date}: {priced:,}/{requested:,} symbols at the common close "
         f"in {time.time() - started:.1f}s",
         flush=True,
     )
