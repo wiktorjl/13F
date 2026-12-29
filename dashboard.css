@@ -101,6 +101,8 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
 .dash-toggle a:focus-visible,
 .dash-pager a:focus-visible,
 .dash-status a:focus-visible { text-decoration: underline; }
+/* The one link with a colour, to draw readers to the Map; on the Map itself it looks like any active link. */
+.dash-nav a[data-view="map"]:not(.active) { color: #2B6CA3; }
 .dash-nav a.active,
 .dash-toggle a.active {
   color: var(--text);
