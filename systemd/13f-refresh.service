@@ -1,0 +1,7 @@
+[Unit]
+Description=Check SEC 13F releases and update the local dashboard
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/13f/refresh.env
+ExecStart=/usr/bin/python3 -u ${DASHBOARD_DIR}/refresh_filings.py --notify

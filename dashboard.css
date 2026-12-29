@@ -64,6 +64,12 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
   text-decoration: none;
 }
 .dash-logo svg { display: block; width: 20px; height: 20px; }
+.dash-period {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 14px;
+  white-space: nowrap;
+}
 .dash-nav {
   display: flex;
   flex-wrap: wrap;
@@ -295,6 +301,11 @@ a { color: inherit; -webkit-tap-highlight-color: rgba(140, 123, 107, 0.18); }
     align-items: center;
     height: 48px;
     padding: 0 16px;
+  }
+  .dash-period {
+    position: absolute;
+    right: 16px;
+    top: 14px;
   }
   .dash-nav {
     flex-wrap: nowrap;

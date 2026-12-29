@@ -345,6 +345,11 @@ function renderPager() {
 
 function renderRows(data) {
   const rows = Array.isArray(data.rows) ? data.rows : [];
+  const period = $('#dashPeriod time');
+  period.dateTime = data.period_date;
+  period.textContent = fmtPeriod(data.period);
+  $('#dashPeriod').hidden = false;
+  if (state.meta && state.meta.latest_period !== data.period) state.meta = null;
   state.count = Math.max(0, Math.trunc(toNumber(data.count) ?? 0));
   $('#dashRows').innerHTML = rows.map(row => rowHtml(row, state.view)).join('');
   setBusy(false);
@@ -403,6 +408,7 @@ async function loadAbout() {
 async function load() {
   // Bumping the request id also drops any row response still in flight when About takes over.
   const requestId = ++state.requestId;
+  $('#dashPeriod').hidden = true;
   if (state.view === 'about') {
     setBusy(false);
     loadAbout();

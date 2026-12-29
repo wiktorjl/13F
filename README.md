@@ -4,11 +4,18 @@ A small, read-only web page over multi-quarter SEC Form 13F data. It turns every
 
 ## Run it
 
+From a fresh checkout, set a contact email for requests to the SEC and run `make filings` once. If the archives are already on disk, you can start the server directly.
+
+```bash
+export SEC_USER_AGENT="13F Dashboard your-email@example.com"
+make filings
+```
+
 ```bash
 python3 server.py
 ```
 
-The first run builds `data/13f.sqlite`; this can take a few minutes. The server rebuilds when archive contents, ticker mappings, the market-cap snapshot, the sector snapshot, the featured-managers file, or the schema changes.
+Building `data/13f.sqlite` can take several minutes. On startup the server rebuilds when archive contents, ticker mappings, the market-cap snapshot, the sector snapshot, the featured-managers file, or the schema changes.
 
 By default it binds only to `127.0.0.1` on port `8013`. Open <http://127.0.0.1:8013/> — the root is Top Holdings; `/initiations`, `/movers`, and `/about` are the other pages. To use it from another device on a trusted network, opt in with that machine's LAN address:
 
@@ -25,6 +32,8 @@ python3 build_database.py --force
 ```
 
 ## Dashboard
+
+The header on each data view shows the holdings date returned with the rows. This is the quarter end. Prices have a separate refresh schedule.
 
 The page is deliberately minimal: a single centered list of securities with a plain-text header row (Ticker, Name, the view's metric, Price, Day, YTD, Sector) whose labels sort the list, and no filters, search, charts, or fund metadata. Every row links its ticker and name to Yahoo Finance. On phones (under 640px wide) the same list is laid out as a native-feeling list rather than a squeezed table: the logo line and a sideways-scrolling tab row of the four views stay pinned at the top as a sticky header, the Movers toggles and the sort links each take one 44px-tall row (the sort row scrolls sideways instead of wrapping — `Sort  Ticker  Avg Weight ↓  Name  Sector  Price  Day  YTD`, in the order the values appear in a row, the active link underlined with its arrow and scrolled into view when it would otherwise sit off-screen), and each row takes three lines: the bold ticker with its ▲/▼ direction glyph (an unchanged security shows no glyph) and the bold metric on the right, then the name and sector in taupe, then the price and the day (`today`) and YTD (`YTD`) changes, or three taupe dashes when the security is unpriced. Every tab, toggle, sort link, pager link and row link is at least 44px tall, and the page never scrolls sideways. The header nav has four links:
 
@@ -66,11 +75,48 @@ Price, Day Change, and YTD come from the offline `data/prices.sqlite` cache; the
 
 The dashboard shows quarter-end reported snapshots and their changes, lagged by the 45-day filing window. Average weights are not portfolio value or performance, weight changes are not confirmed purchases or sales — price moves, splits, and a manager changing its reporting entity all move them — and a fresh initiation is a disclosed first-time position relative to the prior quarter, not a recommendation. Nothing on the dashboard is investment advice.
 
+## Automatic filing updates
+
+The [SEC Form 13F bulk dataset index](https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets) lists archives by filing window. For example, the September–November 2026 archive primarily contains holdings for September 30. With `SEC_USER_AGENT` set as above, run `make check-filings` for a read-only comparison with the database or `make filings` to apply pending releases.
+
+On an empty checkout the updater starts with March 2023 holdings. On subsequent runs it preserves the existing history and downloads missing ZIPs into a staging directory. Set `ARCHIVE_DIR` to use a different cache directory. Each new release triggers one full rebuild, including any amendments to prior quarters. Before replacement the updater checks historical archive hashes, quarter continuity, the actual reporting periods, the builder's database invariants and the presence of visible holdings. A running dashboard reads the replacement on its next request. With no new archive, the updater skips the downloads and rebuild. It does not monitor individual EDGAR submissions or search for revisions under unchanged filenames.
+
+### Daily checks on Linux
+
+To install the user timer, run these commands in the checkout after setting `SEC_USER_AGENT`. The timer runs at 08:00 local time and catches up after downtime when the user service manager starts. The optional `notify-send` command provides desktop notifications on updates and failures.
+
+```bash
+mkdir -p ~/.config/13f ~/.config/systemd/user
+printf 'DASHBOARD_DIR="%s"\nSEC_USER_AGENT="%s"\n' "$PWD" "${SEC_USER_AGENT:?Set SEC_USER_AGENT first}" > ~/.config/13f/refresh.env
+cp systemd/13f-refresh.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now 13f-refresh.timer
+```
+
+If using a separate cache, add `ARCHIVE_DIR` with its absolute path to `~/.config/13f/refresh.env`. Use `systemctl --user start 13f-refresh.service` to run immediately, `journalctl --user -u 13f-refresh.service` for the log and `systemctl --user disable --now 13f-refresh.timer` to stop scheduled checks.
+
+### Daily checks beside the Docker deployment
+
+`compose.filings.yml` runs the updater as its own container, separate from the web service. It reuses the `13f-dashboard:latest` image and the same data directory, checks once a day, and retries hourly after a failure. Archives are cached in `data/archives`. The web container keeps serving the old snapshot until the new one passes validation and needs no restart afterwards. Put `compose.filings.yml`, `refresh_filings.py`, and `build_database.py` in one directory on the host, with a `.env` beside them:
+
+```bash
+DASHBOARD_DATA_DIR=/absolute/path/to/13F/data
+DASHBOARD_DATA_GID=1000   # stat -c %g data
+SEC_USER_AGENT="13F Dashboard your-email@example.com"
+```
+
+```bash
+docker compose -f compose.filings.yml up -d
+docker compose -f compose.filings.yml logs -f updater
+```
+
+The two scripts are mounted from that directory, so copy them again whenever `SCHEMA_VERSION` changes; the updater refuses to run against a database with a different schema. The replaced snapshot stays at `data/13f.previous.sqlite`. To roll back, stop the updater first (it would otherwise republish the pending quarter), then rename that file to `data/13f.sqlite`.
+
 ## Data sources and refresh
 
 Everything under `data/` is derived from, or cached for, the archives. Four inputs, four refresh paths:
 
-**Filings → `data/13f.sqlite`.** The `*_form13f.zip` bulk datasets from the SEC are the only source of truth. `python3 server.py` builds the database on first run and rebuilds whenever an archive or any JSON input below changes (identity is a content hash, not a timestamp); `python3 build_database.py --force` rebuilds on demand (roughly ten minutes, about 1 GB of RAM). Besides the dashboard rollups the build still materializes older per-security and per-manager change rollups and honours `data/starred_funds.json` (every listed CIK must exist in the archives or the build fails); the dashboard reads neither, and they are left in place because removing them is a schema bump and a full rebuild.
+**Filings → `data/13f.sqlite`.** `make filings` obtains the SEC’s `*_form13f.zip` bulk datasets as described in [Automatic filing updates](#automatic-filing-updates). `python3 server.py` builds the database on first run and rebuilds whenever an archive or any JSON input below changes (identity is a content hash, not a timestamp); `python3 build_database.py --force` rebuilds on demand (roughly ten minutes, about 1 GB of RAM). Besides the dashboard rollups the build still materializes older per-security and per-manager change rollups and honours `data/starred_funds.json` (every listed CIK must exist in the archives or the build fails); the dashboard reads neither, and they are left in place because removing them is a schema bump and a full rebuild.
 
 **Prices → `data/prices.sqlite`.** Daily closes from Nasdaq's [Historical Quotes interface](https://www.nasdaq.com/market-activity/quotes/historical), covering every security with a non-blank ticker (about 1,645 symbols including ETFs, which are fetched through Nasdaq's ETF route). The cached closes are retrospectively split-adjusted. Refresh with:
 

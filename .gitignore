@@ -5,5 +5,8 @@ artifacts/
 data/*.sqlite
 data/*.lock
 data/.*.lock
+data/.*.building
+data/.*.building-journal
+.filings-*/
 data/company_tickers_exchange.json
 .env

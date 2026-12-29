@@ -1,7 +1,13 @@
-.PHONY: verify verify-fast verify-ci test browser signals docker-build docker-run
+.PHONY: verify verify-fast verify-ci test browser signals filings check-filings docker-build docker-run
 
 signals:
 	python3 refresh_fund_signals.py
+
+check-filings:
+	python3 refresh_filings.py --check
+
+filings:
+	python3 refresh_filings.py
 
 verify:
 	python3 verify.py

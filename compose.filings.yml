@@ -1,0 +1,39 @@
+# Independent of the web container. Use the same image and data directory.
+name: 13f-filings
+services:
+  updater:
+    image: 13f-dashboard:latest
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    group_add:
+      - "${DASHBOARD_DATA_GID:?Set the group ID of the data directory}"
+    environment:
+      ARCHIVE_DIR: /app/data/archives
+      SEC_USER_AGENT: "${SEC_USER_AGENT:?Set an application name and contact email}"
+    volumes:
+      - "${DASHBOARD_DATA_DIR:?Set the absolute path to the dashboard data}:/app/data"
+      - ./refresh_filings.py:/app/refresh_filings.py:ro
+      - ./build_database.py:/app/build_database.py:ro
+    # Leave CPU time and memory for the web service while rebuilding.
+    cpus: 1.0
+    mem_limit: 5g
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if python3 -u refresh_filings.py; then
+            touch /tmp/last-success
+            sleep 86400
+          else
+            echo "Filing refresh failed. Retrying in one hour." >&2
+            sleep 3600
+          fi
+        done
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/last-success').st_mtime > 93600)"]
+      start_period: 45m
+      interval: 5m
+      timeout: 10s
+      retries: 3

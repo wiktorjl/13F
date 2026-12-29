@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent
 JAVASCRIPT_FILES = ("dashboard.js",)
 # The dashboard DOM contract: tests/chromium_walkthrough.py and dashboard.js both key on these.
 DASHBOARD_IDS = frozenset({
-    "dashLogo", "dashNav", "dashMain", "dashControls", "dashSide", "dashHorizon",
+    "dashLogo", "dashNav", "dashPeriod", "dashMain", "dashControls", "dashSide", "dashHorizon",
     "dashTable", "dashHead", "dashRows", "dashStatus", "dashPager", "dashPrev", "dashNext",
     "dashAbout", "aboutQuarters", "aboutSpan", "aboutManagers", "aboutBuild",
 })

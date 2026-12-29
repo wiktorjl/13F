@@ -462,7 +462,9 @@ class UIWalkthrough:
         expression = f"""(() => {{
           const active = document.querySelector('#dashNav a.active[data-view={json.dumps(view)}]');
           const status = document.querySelector('#dashStatus');
+          const period = document.querySelector('#dashPeriod:not([hidden]) time');
           return Boolean(active && active.getAttribute('aria-current') === 'page'
+            && period && period.textContent.trim() && period.dateTime.length === 10
             && document.querySelectorAll('#dashRows .dash-row').length > 0 && status && status.hidden
             && document.title === '13F Dashboard — ' + active.textContent.trim());
         }})()"""
@@ -491,7 +493,7 @@ class UIWalkthrough:
               const horizontalScrollReach = window.scrollX;
               window.scrollTo(originalX, window.scrollY);
               const describe = element => element.id ? `#${element.id}` : `${element.tagName.toLowerCase()}.${element.className}`;
-              const boxes = ['.dash-header', '#dashNav', '#dashMain', '#dashControls', '#dashRows', '#dashAbout'].map(selector => {
+              const boxes = ['.dash-header', '#dashNav', '#dashPeriod', '#dashMain', '#dashControls', '#dashRows', '#dashAbout'].map(selector => {
                 const element = document.querySelector(selector);
                 if (!element || element.hidden) return {selector, skipped: true};
                 const rect = element.getBoundingClientRect();
@@ -853,7 +855,7 @@ class UIWalkthrough:
         cdp.wait_for("about section shown", """(() => {
           const hidden = id => document.getElementById(id)?.hidden === true;
           return document.querySelector('#dashAbout')?.hidden === false
-            && hidden('dashTable') && hidden('dashControls') && hidden('dashStatus') && hidden('dashPager');
+            && hidden('dashTable') && hidden('dashControls') && hidden('dashStatus') && hidden('dashPager') && hidden('dashPeriod');
         })()""")
         cdp.wait_for("about nav active", "Boolean(document.querySelector('#dashNav a.active[data-view=\"about\"][aria-current=\"page\"]')) && document.title === '13F Dashboard — About'")
         cdp.wait_for("about URL", "location.pathname === '/about' && !location.search")

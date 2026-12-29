@@ -909,7 +909,8 @@ def validate_build_destination(sources: list[Path], destination: Path) -> None:
 
 
 def populate_database(sources: list[Path], con: sqlite3.Connection) -> int:
-    archives = [load_archive_metadata(path) for path in sorted(sources)]
+    # New downloads may be staged in a different directory from the cached archives.
+    archives = [load_archive_metadata(path) for path in sorted(sources, key=lambda p: p.name)]
     archive_by_period = {a["main_period"]: a for a in archives}
     if len(archive_by_period) != len(archives):
         raise SystemExit("Multiple archives resolve to the same primary reporting period")

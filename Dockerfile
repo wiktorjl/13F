@@ -30,7 +30,7 @@ RUN groupadd --gid 1000 app \
     && chown -R app:app /app
 
 COPY --chown=app:app \
-    server.py build_database.py refresh_fund_signals.py refresh_market_caps.py \
+    server.py build_database.py refresh_filings.py refresh_fund_signals.py refresh_market_caps.py \
     enrich_tickers.py verify.py Makefile \
     dashboard.html dashboard.js dashboard.css \
     README.md \
